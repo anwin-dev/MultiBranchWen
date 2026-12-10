@@ -1,0 +1,21 @@
+{
+  "name": "retailDaddyScrollWeb",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Retail Daddy marketing websites (Next.js): / = 3D scroll site, /v2 = 3D v2, /site = static site",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "legacy:3d": "node retail-daddy-3d/serve.js",
+    "legacy:site": "node retail-daddy-site/serve.js"
+  },
+  "dependencies": {
+    "gsap": "^3.15.1",
+    "lenis": "^1.3.30",
+    "next": "16.5.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "three": "0.170.0"
+  }
+}
