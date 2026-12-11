@@ -13,6 +13,10 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import {
+  RBx, poolTex, asphaltTex, cartonTex, corrugatedTex, hazardTex, tileTex, keyboardTex, storeTex, awningTex, signTex, facadeTextures,
+  makeTruck, buildTraffic, placeInstances, makeScooter, makeSedan, vehicleMats, makePerson, animatePerson, buildStreetLights, buildTrees, makeForklift,
+} from './models.js';
 
 export default async function init() {
 // Expose the globals exactly as the CDN <script> tags did (some code checks window.Lenis etc.)
@@ -376,6 +380,8 @@ function drawOwnerPhone(t, k, voice) {
   const x = oxc, Wd = 360, Hd = 760;
   x.fillStyle = '#0c1140'; x.fillRect(0, 0, Wd, Hd);
   x.fillStyle = 'rgba(255,255,255,.85)'; x.font = F(600, 18); x.fillText('9:41', 26, 38);
+  x.fillStyle = '#000'; rr(x, Wd / 2 - 52, 14, 104, 32, 16); x.fill();
+  x.fillStyle = 'rgba(255,255,255,.85)'; rr(x, Wd - 62, 24, 34, 15, 4); x.fill(); x.fillRect(Wd - 27, 28, 3, 7);
   if (voice) {
     x.fillStyle = '#fff'; x.font = F(800, 32); x.fillText('Assistant', 26, 104);
     x.fillStyle = 'rgba(255,255,255,.6)'; x.font = F(500, 18); x.fillText('Listening…', 26, 136);
@@ -413,54 +419,95 @@ const ground = new THREE.Mesh(new THREE.PlaneGeometry(520, 520), clay(0x10154a, 
 ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
 
 const ROADS = [[-90, 9, 90, 9], [-90, -11, 90, -11], [-90, -33, 90, -33], [-16, -90, -16, 40], [16, -90, 16, 40], [-48, -90, -48, 40], [48, -90, 48, 40], [16, -1, 23, -1]];
+/* where roads cross: no markings, curbs or lamps inside a junction */
+const isH = r => r[1] === r[3];
+const CROSS = [];
+for (const h of ROADS.filter(isH)) for (const v of ROADS.filter(r => !isH(r))) {
+  const vx = v[0], hz = h[1];
+  if (vx >= Math.min(h[0], h[2]) - .01 && vx <= Math.max(h[0], h[2]) + .01 && hz >= Math.min(v[1], v[3]) - .01 && hz <= Math.max(v[1], v[3]) + .01) CROSS.push([vx, hz]);
+}
+const gapsOf = r => isH(r) ? CROSS.filter(c => c[1] === r[1]).map(c => c[0]) : CROSS.filter(c => c[0] === r[0]).map(c => c[1]);
+function spans(a, b, gs, pad) {
+  let out = [[a, b]];
+  for (const g of gs) out = out.flatMap(([s, e]) => g + pad <= s || g - pad >= e ? [[s, e]] : [[s, g - pad], [g + pad, e]].filter(([p, q]) => q - p > .05));
+  return out;
+}
 {
-  const g = [], d = [];
-  for (const [x1, z1, x2, z2] of ROADS) {
-    const horiz = z1 === z2, len = horiz ? Math.abs(x2 - x1) : Math.abs(z2 - z1);
-    const p = new THREE.PlaneGeometry(horiz ? len : 2.6, horiz ? 2.6 : len); p.rotateX(-Math.PI / 2); p.translate((x1 + x2) / 2, 0.02, (z1 + z2) / 2); g.push(p);
-    for (let s = 1; s < len; s += 2.4) {
-      const q = new THREE.PlaneGeometry(horiz ? .9 : .1, horiz ? .1 : .9); q.rotateX(-Math.PI / 2);
-      q.translate(horiz ? Math.min(x1, x2) + s : x1, .03, horiz ? z1 : Math.min(z1, z2) + s); d.push(q);
+  const g = [], marks = [], curbs = [];
+  const strip = (horiz, a, b, c, w, y, list, h = 0) => {
+    const len = b - a; if (len <= .01) return;
+    const q = h ? new THREE.BoxGeometry(horiz ? len : w, h, horiz ? w : len) : new THREE.PlaneGeometry(horiz ? len : w, horiz ? w : len);
+    if (!h) q.rotateX(-Math.PI / 2);
+    q.translate(horiz ? (a + b) / 2 : c, y + h / 2, horiz ? c : (a + b) / 2); list.push(q);
+  };
+  for (const r of ROADS) {
+    const [x1, z1, x2, z2] = r, horiz = isH(r), a = horiz ? Math.min(x1, x2) : Math.min(z1, z2), b = horiz ? Math.max(x1, x2) : Math.max(z1, z2), c = horiz ? z1 : x1, len = b - a;
+    const p = new THREE.PlaneGeometry(horiz ? len : 2.6, horiz ? 2.6 : len); p.rotateX(-Math.PI / 2);
+    const uv = p.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * (horiz ? len / 5 : .52), uv.getY(i) * (horiz ? .52 : len / 5));
+    p.translate((x1 + x2) / 2, 0.02, (z1 + z2) / 2); g.push(p);
+    const gs = gapsOf(r);
+    for (const [s, e] of spans(a, b, gs, 1.45)) {
+      for (let t = s + .5; t < e - .9; t += 2.4) strip(horiz, t, t + .9, c, .07, .03, marks);       // centre dashes
+      for (const o of [1.12, -1.12]) strip(horiz, s, e, c + o, .05, .03, marks);                    // edge lines
+    }
+    for (const [s, e] of spans(a, b, gs, 1.5)) for (const o of [1.39, -1.39]) strip(horiz, s, e, c + o, .18, 0, curbs, .06);   // kerbs
+  }
+  /* zebra crossings at the junctions near the story */
+  for (const [vx, hz] of CROSS) {
+    if (Math.abs(vx) > 50 || hz < -35 || hz > 12) continue;
+    for (const sgn of [1, -1]) {
+      for (let k = -2; k <= 2; k++) {
+        const zb = new THREE.PlaneGeometry(.55, .2); zb.rotateX(-Math.PI / 2); zb.translate(vx + sgn * 1.95, .032, hz + k * .44); marks.push(zb);
+        const xb = new THREE.PlaneGeometry(.2, .55); xb.rotateX(-Math.PI / 2); xb.translate(vx + k * .44, .032, hz + sgn * 1.95); marks.push(xb);
+      }
     }
   }
-  const roads = new THREE.Mesh(mergeGeometries(g), clay(0x080b2c, { roughness: .7 })); roads.receiveShadow = true; scene.add(roads);
-  scene.add(new THREE.Mesh(mergeGeometries(d), new THREE.MeshBasicMaterial({ color: 0x2b3a8f })));
+  const roads = new THREE.Mesh(mergeGeometries(g), new THREE.MeshStandardMaterial({ map: asphaltTex(), color: 0x4a5072, roughness: .55, metalness: .15 }));
+  roads.material.map.wrapS = roads.material.map.wrapT = THREE.RepeatWrapping; roads.receiveShadow = true; scene.add(roads);
+  scene.add(new THREE.Mesh(mergeGeometries(marks), new THREE.MeshStandardMaterial({ color: 0xc9cfe0, roughness: .5, emissive: 0x2a3050 })));
+  const kerb = new THREE.Mesh(mergeGeometries(curbs), clay(0x6c7294, { roughness: .9 })); kerb.receiveShadow = true; scene.add(kerb);
 }
-/* light pulses that travel along the roads */
 const MAIN_ROADS = ROADS.slice(0, 7);
-const PULSE_N = lowPower ? 80 : 190;
-const pulseMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
-const PULSE_ON = new THREE.Color(0x10ccf9).multiplyScalar(2.6), PULSE_OFF = new THREE.Color(0x2a2f55);
-const pulses = new THREE.InstancedMesh(new THREE.BoxGeometry(.7, .07, .14), pulseMat, PULSE_N);
-pulses.frustumCulled = false;
-const pulseData = [];
-for (let i = 0; i < PULSE_N; i++) pulseData.push({ r: i % MAIN_ROADS.length, o: rnd(), sp: (0.012 + rnd() * 0.018) * (rnd() < .5 ? 1 : -1), lane: rnd() < .5 ? .6 : -.6 });
-scene.add(pulses);
 
 /* filler city: merged boxes with window textures */
 const RES = [[-14, -8, 14, 7], [-44, -9, -18, 7], [-14, -31, 14, -13], [-44, -31, -18, -13], [19, -10, 42, 7.5], [20, -31, 40, -13], [-15, 10.5, 15, 30]];
+const dmyT = new THREE.Object3D();
 const reserved = (x, z, m) => RES.some(r => x > r[0] - m && x < r[2] + m && z > r[1] - m && z < r[3] + m);
 const nearRoad = (x, z, m) => ROADS.some(([x1, z1, x2, z2]) => z1 === z2
   ? Math.abs(z - z1) < m && x >= Math.min(x1, x2) - m && x <= Math.max(x1, x2) + m
   : Math.abs(x - x1) < m && z >= Math.min(z1, z2) - m && z <= Math.max(z1, z2) + m);
-const bMat = new THREE.MeshStandardMaterial({ color: 0x2a3070, roughness: .78, emissive: 0xffffff, emissiveMap: winTex, emissiveIntensity: 1.5 });
+const FAC = facadeTextures(4);
+const bMat = new THREE.MeshStandardMaterial({ color: 0x5d6694, vertexColors: true, map: FAC.map, roughness: .82, emissive: 0xffffff, emissiveMap: FAC.em, emissiveIntensity: 1.5 });
 let filler;
 {
-  const geos = [];
+  const geos = [], tanks = [];
+  const PASTEL = [0xf3e7c9, 0xe9f0f7, 0xf6d9c4, 0xdcebd5, 0xfaf3e6, 0xe6e0f2, 0xf2e2a8, 0xd6e6ee];
+  const tint = (g, hex) => { const c = new THREE.Color(hex), n = g.attributes.position.count, a = new Float32Array(n * 3); for (let i = 0; i < n; i++) a.set([c.r, c.g, c.b], i * 3); g.setAttribute('color', new THREE.BufferAttribute(a, 3)); return g; };
+  const plain = (g, hex) => { const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, .01, .99); return tint(g, hex); };
   for (let x = -96; x <= 96; x += 3.7) for (let z = -96; z <= 36; z += 3.7) {
     const jx = x + (rnd() - .5) * .9, jz = z + (rnd() - .5) * .9, w = 2 + rnd() * 1.1, d = 2 + rnd() * 1.1;
     if (reserved(jx, jz, 1.6) || nearRoad(jx, jz, 1.5 + Math.max(w, d) / 2) || rnd() < .28) continue;
     const far = Math.max(Math.abs(jx) / 50, -jz / 34, jz / 30);
-    const h = far > 1 ? 3 + rnd() * 9 : 1.4 + rnd() * 2.8;
+    const h = far > 1 ? 3.4 + rnd() * 10 : 1.75 + Math.floor(rnd() * 3) * 1.75 * .5 + rnd() * .3;
+    const col = PASTEL[Math.floor(rnd() * PASTEL.length)];
     const g = new THREE.BoxGeometry(w, h, d), uv = g.attributes.uv, ox = Math.floor(rnd() * 4) * .25;
     for (let f = 0; f < 6; f++) for (let k = 0; k < 4; k++) {
       const i = f * 4 + k;
       if (f === 2 || f === 3) { uv.setXY(i, .01, .99); continue; }
-      const fw = f < 2 ? d : w; uv.setXY(i, ox + uv.getX(i) * fw / 2.2, uv.getY(i) * h / 2.2);
+      const fw = f < 2 ? d : w; uv.setXY(i, ox + uv.getX(i) * fw / 6.4, uv.getY(i) * h / 7);
     }
-    g.translate(jx, h / 2, jz); geos.push(g);
+    g.translate(jx, h / 2, jz); geos.push(tint(g, col));
+    /* parapet, stair room and black water tank on the roof */
+    const pc = new THREE.Color(col).multiplyScalar(.82).getHex();
+    for (const [pw, pd, px, pz] of [[w, .07, 0, d / 2 - .035], [w, .07, 0, -d / 2 + .035], [.07, d, w / 2 - .035, 0], [.07, d, -w / 2 + .035, 0]]) geos.push(plain(new THREE.BoxGeometry(pw, .16, pd).translate(jx + px, h + .08, jz + pz), pc));
+    if (rnd() < .55) { const sx = (rnd() - .5) * (w - 1), sz = (rnd() - .5) * (d - 1); geos.push(plain(new THREE.BoxGeometry(.7, .55, .7).translate(jx + sx, h + .275, jz + sz), pc)); }
+    if (rnd() < .6) tanks.push([jx + (rnd() - .5) * (w - .6), h, jz + (rnd() - .5) * (d - .6), .8 + rnd() * .4]);
   }
   filler = new THREE.Mesh(mergeGeometries(geos), bMat); filler.castShadow = true; filler.receiveShadow = true; scene.add(filler);
+  const tg = mergeGeometries([new THREE.CylinderGeometry(.19, .19, .34, 14).translate(0, .25, 0), new THREE.CylinderGeometry(.12, .19, .06, 14).translate(0, .45, 0), new THREE.BoxGeometry(.42, .08, .42).translate(0, .04, 0)].map(q => q.toNonIndexed()));
+  const tk = new THREE.InstancedMesh(tg, clay(0x15161b, { roughness: .55 }), tanks.length);
+  tanks.forEach(([x, y, z, s], i) => { dmyT.position.set(x, y, z); dmyT.scale.setScalar(s); dmyT.updateMatrix(); tk.setMatrixAt(i, dmyT.matrix); });
+  tk.castShadow = true; filler.add(tk);
 }
 /* block pads */
 for (const [x1, z1, x2, z2] of [[-13.5, -7.5, 13.5, 7.5], [-44, -7.5, -18, 7.5], [-13.5, -30, 13.5, -14], [-44, -30, -18, -14], [19, -9, 41, 7], [20, -30, 39, -14]]) {
@@ -471,12 +518,17 @@ for (const [x1, z1, x2, z2] of [[-13.5, -7.5, 13.5, 7.5], [-44, -7.5, -18, 7.5],
 {
   const pts = [];
   for (let i = 0; i < 70; i++) { const x = -14 + rnd() * 28, z = 11.5 + rnd() * 18; pts.push([x, z, .8 + rnd() * .6]); }
-  for (const [x, z] of [[-12, 4.5], [-6, 5], [6, 5], [12, 4.5], [-12, -6], [12, -6]]) pts.push([x, z, .9]);
-  const tm = new THREE.InstancedMesh(new THREE.ConeGeometry(.6, 1.7, 7), clay(0x1d6b6a, { roughness: .9 }), pts.length);
-  const d0 = new THREE.Object3D();
-  pts.forEach(([x, z, s], i) => { d0.position.set(x, .85 * s, z); d0.scale.setScalar(s); d0.updateMatrix(); tm.setMatrixAt(i, d0.matrix); });
-  tm.castShadow = true; scene.add(tm);
+  for (const [x, z] of [[-12, 4.5], [-7.9, 6.0], [13.6, 6.2], [12, 4.5], [-12, -6], [12, -6]]) pts.push([x, z, .9]);
+  buildTrees(scene, pts, rnd);
 }
+/* street lights along the roads near the story, and traffic on every main road */
+const lamps = buildStreetLights(scene, ROADS, { every: 9, gapsOf, keep: (x, z) => Math.abs(x) < 62 && z > -46 && z < 34 && !(x > 15 && x < 24 && z > -3 && z < 1) });
+const traffic = buildTraffic(scene, MAIN_ROADS, rnd, {
+  perLane: lowPower ? 2 : 3,
+  // the delivery truck drives up x = 16 heading +z, then along z = 9 heading -x: keep those lanes clear for it
+  skip: (ri, dir) => (ri === 4 && dir > 0) || (ri === 0 && dir < 0),
+  obstacle: () => truck.visible ? truck.position : null,
+});
 
 /* ribbon outline (draw-on line on the ground) */
 function roundRectPts(x1, z1, x2, z2, r, n = 260) {
@@ -499,21 +551,43 @@ function ribbon(pts, w, y, mat) {
 /* ------------------------------------------------------------------ */
 /* Shops                                                               */
 /* ------------------------------------------------------------------ */
-function person(shirt) {
-  const g = new THREE.Group();
-  part(g, new THREE.CapsuleGeometry(.17, .42, 4, 10), clay(shirt), 0, .38, 0);
-  part(g, new THREE.SphereGeometry(.14, 16, 12), clay(0xb97a55), 0, .82, 0);
-  return g;
-}
+const PEOPLE = [];
+function person(shirt, o = {}) { const p = makePerson({ shirt, ...o }); PEOPLE.push(p); return p; }
+const SHOP_LOOK = {
+  grocery: { name: 'SUPERMARKET', wall: 0xf1e4c6, kind: 'shelves' },
+  pharmacy: { name: 'PHARMACY', wall: 0xe7f1ea, kind: 'shelves' },
+  cafe: { name: 'CAFÉ', wall: 0xf3dcc8, kind: 'cafe' },
+  fashion: { name: 'FASHION', wall: 0xf0e2ec, kind: 'racks' },
+  electronics: { name: 'ELECTRONICS', wall: 0xdfe7f3, kind: 'racks' },
+  bakery: { name: 'BAKERY', wall: 0xf6ecc9, kind: 'cafe' },
+};
+const shopTexCache = {};
 function makeShop(type, w = 5, d = 4, h = 2.3) {
-  const T = SHOP[type], g = new THREE.Group(), mats = [];
-  part(g, RB(w + .5, .2, d + .5, .06), clay(0x262e72), 0, .1, 0);
-  part(g, RB(w, h, d, .1), clay(0x3c4596), 0, .2 + h / 2, 0);
-  const glass = new THREE.MeshStandardMaterial({ color: 0x111633, emissive: 0xffd59a, emissiveIntensity: 1.3, roughness: .3 }); mats.push([glass, 1.3]);
-  part(g, new THREE.BoxGeometry(w * .78, h * .5, .05), glass, 0, .2 + h * .34, d / 2 + .01, false);
-  const a = part(g, new THREE.BoxGeometry(w * .86, .08, .7), clay(new THREE.Color(T.col).multiplyScalar(.75)), 0, .2 + h * .67, d / 2 + .3); a.rotation.x = .28;
-  const sign = new THREE.MeshStandardMaterial({ color: 0x10142e, emissive: T.col, emissiveIntensity: 1.8 }); mats.push([sign, 1.8]);
-  part(g, RB(w * .62, .42, .1, .04), sign, 0, .2 + h * .9, d / 2 + .05, false);
+  const T = SHOP[type], L = SHOP_LOOK[type], g = new THREE.Group(), mats = [];
+  const tx = shopTexCache[type] ||= { store: storeTex(type.length * 7, T.col, L.kind), sign: signTex(L.name, T.col), awn: awningTex(T.col) };
+  const wallMat = clay(new THREE.Color(L.wall).multiplyScalar(.62), { roughness: .9 });
+  const trim = clay(0x2a2e3a, { roughness: .5, metalness: .4 });
+  part(g, RB(w + .6, .16, d + 1.1, .04), clay(0x737891, { roughness: .95 }), 0, .08, .3);                    // plinth + front walkway
+  part(g, RB(w, h, d, .05), wallMat, 0, .16 + h / 2, 0);
+  for (const [pw, pd, px, pz] of [[w, .08, 0, d / 2 - .04], [w, .08, 0, -d / 2 + .04], [.08, d, w / 2 - .04, 0], [.08, d, -w / 2 + .04, 0]]) part(g, new THREE.BoxGeometry(pw, .2, pd), wallMat, px, .26 + h, pz);
+  part(g, new THREE.BoxGeometry(w + .02, .14, d + .02), clay(new THREE.Color(L.wall).multiplyScalar(.45)), 0, .23, 0);   // skirting
+  /* lit shop front: interior picture behind glass, mullions, door */
+  const fw = w * .82, fh = h * .56, fy = .16 + fh / 2 + .1;
+  const glass = new THREE.MeshStandardMaterial({ color: 0x0e1226, emissive: 0xffffff, emissiveMap: tx.store, emissiveIntensity: 1.3, roughness: .15, metalness: .3 }); mats.push([glass, 1.3]);
+  part(g, new THREE.PlaneGeometry(fw, fh), glass, 0, fy, d / 2 + .012, false);
+  for (const fx of [-fw / 2, -fw / 6, fw / 6, fw / 2]) part(g, new THREE.BoxGeometry(.05, fh + .04, .05), trim, fx, fy, d / 2 + .03, false);
+  part(g, new THREE.BoxGeometry(fw + .05, .05, .05), trim, 0, fy + fh / 2, d / 2 + .03, false); part(g, new THREE.BoxGeometry(fw + .05, .05, .05), trim, 0, fy - fh / 2, d / 2 + .03, false);
+  part(g, new THREE.BoxGeometry(.03, .22, .03), clay(0xd9dde6, { metalness: 1, roughness: .2 }), .12, fy - .05, d / 2 + .06, false);
+  /* shutter box, striped awning, back-lit name board */
+  part(g, new THREE.BoxGeometry(fw + .1, .12, .12), trim, 0, fy + fh / 2 + .08, d / 2 + .06, false);
+  const awn = part(g, new THREE.BoxGeometry(w * .9, .04, .75), new THREE.MeshStandardMaterial({ map: tx.awn, roughness: .8 }), 0, .2 + h * .7, d / 2 + .34); awn.rotation.x = .3;
+  part(g, new THREE.BoxGeometry(w * .9, .14, .02), new THREE.MeshStandardMaterial({ map: tx.awn, roughness: .8 }), 0, .2 + h * .7 - .17, d / 2 + .7, false);
+  const sign = new THREE.MeshStandardMaterial({ color: 0x0d1022, emissive: 0xffffff, emissiveMap: tx.sign, emissiveIntensity: 1.6 }); mats.push([sign, 1.6]);
+  part(g, RB(w * .74, .44, .1, .03), sign, 0, .16 + h * .9, d / 2 + .06, false);
+  /* side AC unit, roof water tank */
+  part(g, RB(.42, .3, .2, .03), clay(0xe7e9ee, { roughness: .5 }), w / 2 + .1, .16 + h * .72, -d / 4);
+  part(g, new THREE.CylinderGeometry(.24, .24, .42, 16), clay(0x15161b, { roughness: .55 }), -w / 2 + .5, .16 + h + .21 + .06, -d / 2 + .5);
+  part(g, new THREE.BoxGeometry(.6, .7, .6), wallMat, w / 2 - .6, .16 + h + .35, -d / 2 + .6);
   const icon = new THREE.Sprite(new THREE.SpriteMaterial({ map: ICON[type], depthWrite: false }));
   icon.position.set(0, h + 1.8, 0); icon.scale.setScalar(.001); g.add(icon);
   g.userData = { mats, icon, h, type };
@@ -522,7 +596,7 @@ function makeShop(type, w = 5, d = 4, h = 2.3) {
 
 /* ---------- the hero outlet (Branch 1, the supermarket) ---------- */
 const outlet = new THREE.Group(); scene.add(outlet);
-const M = { floor: clay(0x8592c8, { roughness: .6 }), wall: clay(0x6a77b8), desk: clay(0xc2cae6, { roughness: .6 }), dark: clay(0x161a3e, { roughness: .45 }) };
+const M = { floor: clay(0x9aa3c9, { roughness: .35, map: tileTex() }), wall: clay(0x7d86b4), desk: clay(0xd2d7e8, { roughness: .4 }), dark: clay(0x161a2a, { roughness: .4, metalness: .3 }) };
 part(outlet, RB(7.4, .2, 5.4, .06), M.floor, 0, .1, 0);
 part(outlet, new THREE.BoxGeometry(7.4, 2.6, .16), M.wall, 0, 1.5, -2.62);
 part(outlet, new THREE.BoxGeometry(.16, 2.6, 5.4), M.wall, -3.62, 1.5, 0);
@@ -533,9 +607,16 @@ const shopLight = new THREE.PointLight(0xffdcae, 4, 9, 1.6); shopLight.position.
 /* roof (lifts off when the camera dives in) */
 const roof = new THREE.Group(); outlet.add(roof);
 const roofMat = clay(0x2c3482, { transparent: true });
-const roofSign = new THREE.MeshStandardMaterial({ color: 0x2a1200, emissive: SHOP.grocery.col, emissiveIntensity: 1.8, transparent: true });
+const roofSign = new THREE.MeshStandardMaterial({ color: 0x0d1022, emissive: 0xffffff, emissiveMap: signTex('SUPERMARKET', SHOP.grocery.col, 768, 96), emissiveIntensity: 1.8, transparent: true });
 part(roof, RB(7.8, .24, 5.8, .08), roofMat, 0, 2.92, 0);
 part(roof, RB(4.6, .56, .12, .05), roofSign, 0, 3.36, 2.62, false);
+part(roof, new THREE.CylinderGeometry(.3, .3, .5, 16), clay(0x15161b, { roughness: .55, transparent: true }), -2.9, 3.29, -2);
+for (const x of [1.6, 2.4]) part(roof, RB(.6, .4, .45, .04), clay(0xe7e9ee, { roughness: .5, transparent: true }), x, 3.24, -1.9);
+/* parked scooters and a car out front */
+placeInstances(outlet, makeScooter, [
+  { p: [-2.6, 0, 4.0], ry: Math.PI / 2, col: 0xd9dde6 }, { p: [-2.0, 0, 4.05], ry: Math.PI / 2 + .1, col: 0x9a1f2a }, { p: [-1.4, 0, 4.0], ry: Math.PI / 2 - .08, col: 0x1f3f8a },
+]);
+placeInstances(outlet, makeSedan, [{ p: [-4.6, 0, 4.7], ry: 0, col: 0xd8dde6 }]);
 const heroIcon = new THREE.Sprite(new THREE.SpriteMaterial({ map: ICON.grocery, depthWrite: false })); heroIcon.position.set(0, 4.7, 0); heroIcon.scale.setScalar(.001); outlet.add(heroIcon);
 
 /* counters */
@@ -549,15 +630,21 @@ function makeCounter(x, screenMat) {
   part(mon, RB(.68, .46, .05, .02), M.dark, 0, 0, 0);
   const scr = new THREE.Mesh(new THREE.PlaneGeometry(.62, .4), screenMat); scr.position.z = .027; mon.add(scr);
   part(g, RB(.16, .07, .2, .02), M.dark, .42, .885, .05);
-  const cashier = person(0x4264d6); cashier.position.set(0, 0, -.62); g.add(cashier);
+  const cashier = person(0x4264d6, { work: true, long: x < 0, pants: 0x1c2030 }); cashier.position.set(0, 0, -.62); g.add(cashier);
   return { g, mon, scr, strip };
 }
 const heroScreenMat = new THREE.MeshBasicMaterial({ map: tillTex });
 const sideScreenMat = new THREE.MeshBasicMaterial({ map: smallTillTex, color: 0x111111 });
 const counters = [makeCounter(-2.3, sideScreenMat), makeCounter(0, heroScreenMat), makeCounter(2.3, sideScreenMat)];
 const heroCounter = counters[1];
-const cust1 = person(0xe0913a); cust1.position.set(.15, .2, 2.05); outlet.add(cust1);
-const cust2 = person(0x1ED62B); cust2.position.set(-2.2, .2, 2.0); outlet.add(cust2);
+const cust1 = person(0xe0913a, { pants: 0x3a3f5a }); cust1.position.set(.15, .2, 2.05); cust1.rotation.y = Math.PI; outlet.add(cust1);
+const cust2 = person(0x1f8a6a, { long: true, pants: 0x6a2a4a }); cust2.position.set(-2.2, .2, 2.0); cust2.rotation.y = Math.PI; outlet.add(cust2);
+/* a shopping basket beside the customer */
+{
+  const bk = new THREE.Group(); bk.position.set(-2.5, .2, 1.85); outlet.add(bk);
+  part(bk, new THREE.BoxGeometry(.3, .16, .2), clay(0xd2322e, { roughness: .6 }), 0, .08, 0);
+  part(bk, new THREE.BoxGeometry(.1, .08, .06), clay(0xf4da07), -.05, .18, 0); part(bk, new THREE.BoxGeometry(.08, .1, .08), clay(0x1ed62b), .07, .19, 0);
+}
 /* product + scan beam */
 const pack = new THREE.Group(); pack.position.set(.42, 1.32, 1.17); outlet.add(pack);
 part(pack, new THREE.BoxGeometry(.16, .24, .09), clay(0xff7a2e), 0, 0, 0);
@@ -684,12 +771,17 @@ const WH = V(29, 0, -1);
 const wh = new THREE.Group(); wh.position.copy(WH); wh.rotation.y = -Math.PI / 2; scene.add(wh);
 const whSlab = part(wh, RB(11.2, .3, 14, .1), clay(0x2a3478), 0, .15, 0);
 const whBody = new THREE.Group(); wh.add(whBody);
-part(whBody, RB(10, 4.2, 12, .12), clay(0x1f6a80, { roughness: .7 }), 0, 2.4, 0);
 {
+  const corr = corrugatedTex(); corr.wrapS = corr.wrapT = THREE.RepeatWrapping; corr.repeat.set(4, 1);
+  part(whBody, RB(10, 4.2, 12, .06), new THREE.MeshStandardMaterial({ color: 0x2a7f95, map: corr, bumpMap: corr, bumpScale: 2, roughness: .55, metalness: .45 }), 0, 2.4, 0);
+  part(whBody, new THREE.BoxGeometry(10.04, .5, 12.04), clay(0x58607a, { roughness: .95 }), 0, .55, 0);      // concrete base course
   const sh = new THREE.Shape(); sh.moveTo(-5.4, 0); sh.lineTo(5.4, 0); sh.lineTo(0, 1.6); sh.closePath();
   const rg = new THREE.ExtrudeGeometry(sh, { depth: 12.4, bevelEnabled: false }); rg.translate(0, 0, -6.2);
-  part(whBody, rg, clay(0x243470, { roughness: .6 }), 0, 4.5, 0);
-  for (const z of [-4, -2, 0, 2, 4]) for (const sx of [-5.06, 5.06]) part(whBody, new THREE.BoxGeometry(.18, 4.2, .3), clay(0x175566), sx, 2.4, z);
+  const rc = corrugatedTex(); rc.wrapS = rc.wrapT = THREE.RepeatWrapping; rc.repeat.set(1.2, .7); rc.rotation = Math.PI / 2;
+  part(whBody, rg, new THREE.MeshStandardMaterial({ color: 0x3c4a78, map: rc, bumpMap: rc, bumpScale: 2, roughness: .45, metalness: .55 }), 0, 4.5, 0);
+  for (const z of [-4, -2, 0, 2, 4]) for (const sx of [-5.06, 5.06]) part(whBody, new THREE.BoxGeometry(.18, 4.2, .3), clay(0x1d5a6a, { metalness: .4, roughness: .5 }), sx, 2.4, z);
+  part(whBody, new THREE.BoxGeometry(.5, .3, 12.4), clay(0x2a3350, { metalness: .5, roughness: .4 }), 0, 6.12, 0);   // ridge vent
+  for (const z of [-4.5, 4.5]) part(whBody, new THREE.CylinderGeometry(.05, .05, 4.2, 8), clay(0x2a3040, { metalness: .6 }), 5.1, 2.4, z * .6);   // downpipes
 }
 const doors = [-2.4, 2.4].map(dx => {
   part(whBody, new THREE.PlaneGeometry(3.2, 3.2), new THREE.MeshBasicMaterial({ map: whInTex, color: new THREE.Color(1.25, 1.25, 1.25) }), dx, 1.95, 6.02, false);
@@ -700,33 +792,35 @@ const doors = [-2.4, 2.4].map(dx => {
 });
 const whSignMat = new THREE.MeshStandardMaterial({ color: 0x0e3d4a, emissive: 0x10ccf9, emissiveIntensity: 1.4 });
 part(whBody, RB(7.6, .55, .12, .05), whSignMat, 0, 4.05, 6.07, false);
-part(whBody, RB(10, .7, 1.6, .05), clay(0x3a4592), 0, .35, 6.9);
+part(whBody, RB(10, .7, 1.6, .03), clay(0x6a7090, { roughness: .95 }), 0, .35, 6.9);
+/* dock details: hazard edge, rubber bumpers, lamps, forklift, stacked pallets */
+part(whBody, new THREE.BoxGeometry(10, .03, .14), new THREE.MeshStandardMaterial({ map: hazardTex(), roughness: .6 }), 0, .715, 7.63, false);
+for (const dx of [-2.4, 2.4]) for (const s of [-.7, .7]) part(whBody, RB(.18, .28, .12, .03), clay(0x111214, { roughness: .9 }), dx + s, .42, 7.74);
+const dockLampMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xfff0d0).multiplyScalar(2.6), toneMapped: false });
+const dockPoolMat = new THREE.MeshBasicMaterial({ color: 0xffdcaa, map: poolTex(), transparent: true, opacity: .55, blending: THREE.AdditiveBlending, depthWrite: false });
+for (const dx of [-4.3, 4.3]) {
+  part(whBody, RB(.36, .12, .3, .03), clay(0x2a3040, { metalness: .5 }), dx, 3.6, 6.15);
+  part(whBody, new THREE.BoxGeometry(.3, .02, .24), dockLampMat, dx, 3.535, 6.17, false);
+  const pl = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 4.4), dockPoolMat); pl.rotation.x = -Math.PI / 2; pl.position.set(dx * .7, .04, 8.6); whBody.add(pl);
+}
+{
+  const fk = makeForklift(); fk.position.set(4.0, .7, 6.95); fk.rotation.y = Math.PI; whBody.add(fk);
+  const ctn = new THREE.MeshStandardMaterial({ map: cartonTex(), roughness: .9 }), wood = clay(0x8a6a44, { roughness: .9 });
+  for (const [px, n] of [[-4.1, 4], [-3.2, 3], [-1.95, 4]]) {
+    part(whBody, new THREE.BoxGeometry(.7, .1, .7), wood, px, .75, 6.9);
+    for (let k = 0; k < n; k++) part(whBody, RB(.32, .3, .32, .02), ctn, px + (k % 2 - .5) * .34, .95 + Math.floor(k / 2) * .3, 6.9 + (k % 3 === 2 ? .17 : -.08));
+  }
+}
 wh.updateMatrixWorld(true);
 const DOCK = Array.from({ length: 6 }, (_, k) => wh.localToWorld(V(-.65 + (k % 3) * .65, .7 + .29 + Math.floor(k / 3) * .58, 6.9)));
 
 /* delivery truck */
-const truck = new THREE.Group(); scene.add(truck);
-{
-  const tBlue = clay(0x4264d6, { roughness: .45 }), tWhite = clay(0xe6ebfa, { roughness: .6 }), tDark = clay(0x161a3a, { roughness: .6 });
-  part(truck, new THREE.BoxGeometry(4.2, .25, 1.2), tDark, 0, .42, 0);
-  part(truck, RB(1.25, 1.25, 1.6, .14), tBlue, 1.5, 1.0, 0);
-  part(truck, new THREE.BoxGeometry(.05, .5, 1.3), clay(0x0b0f2a, { roughness: .1, metalness: .4 }), 2.13, 1.25, 0, false);
-  part(truck, RB(3.0, .2, 1.7, .04), tWhite, -.6, .6, 0);
-  part(truck, new THREE.BoxGeometry(3.0, .32, .06), tWhite, -.6, .86, .82); part(truck, new THREE.BoxGeometry(3.0, .32, .06), tWhite, -.6, .86, -.82);
-  part(truck, new THREE.BoxGeometry(.06, .32, 1.7), tWhite, -2.07, .86, 0);
-  part(truck, new THREE.BoxGeometry(3.02, .07, 1.72), clay(0x267d95), -.6, .74, 0, false);
-  for (const z of [.48, -.48]) { part(truck, new THREE.BoxGeometry(.04, .14, .3), glow(0xfff0c8, 3), 2.14, .8, z, false); part(truck, new THREE.BoxGeometry(.04, .12, .22), glow(0xff2a3a, 2.5), -2.11, .65, z * 1.25, false); }
-  truck.userData.wheels = [[1.45, .74], [1.45, -.74], [-.5, .74], [-.5, -.74], [-1.5, .74], [-1.5, -.74]].map(([x, z]) => {
-    const p = new THREE.Group(); p.position.set(x, .3, z); truck.add(p);
-    const w = part(p, new THREE.CylinderGeometry(.3, .3, .24, 18), tDark, 0, 0, 0); w.rotation.x = Math.PI / 2;
-    part(p, new THREE.BoxGeometry(.4, .05, .25), clay(0x8d9cc4), 0, 0, 0, false);
-    return p;
-  });
-}
+const truck = makeTruck(); truck.scale.z = .9; scene.add(truck);
 const truckCurve = new THREE.CatmullRomCurve3([V(19.2, 0, -1), V(17.9, 0, -.9), V(16.8, 0, .3), V(16.6, 0, 2.6), V(16.6, 0, 7), V(15.6, 0, 9.3), V(13.5, 0, 9.6), V(6, 0, 9.6), V(2.6, 0, 9.4), V(1, 0, 8.3), V(.4, 0, 6.8)], false, 'centripetal');
 const truckLen = truckCurve.getLength();
 const BED = Array.from({ length: 6 }, (_, k) => V(-1.45 + (k % 3) * .62, .7 + .28, k < 3 ? -.38 : .38));
-const crates = Array.from({ length: 6 }, () => { const c = part(scene, RB(.55, .55, .55, .04), clay(0xc58a4a, { roughness: .9 }), 0, 0, 0); part(c, new THREE.BoxGeometry(.56, .08, .2), clay(0xe8c07a), 0, .24, 0, false); return c; });
+const cartonMat = new THREE.MeshStandardMaterial({ map: cartonTex(), roughness: .9 });
+const crates = Array.from({ length: 6 }, () => part(scene, RB(.55, .55, .55, .025), cartonMat, 0, 0, 0));
 
 /* stock request orb + rings */
 const pingCurve = new THREE.QuadraticBezierCurve3(V(0, 3.6, 0), V(15, 14, -1), V(WH.x, 7.2, WH.z));
@@ -741,14 +835,23 @@ const inRing = new THREE.Mesh(new THREE.RingGeometry(.9, 1, 64), ringMat(0x1ed62
 const D0 = V(-6, 18, -8);
 const devices = new THREE.Group(); devices.position.copy(D0); scene.add(devices);
 const laptop = new THREE.Group(); laptop.position.set(-2.4, 0, 0); laptop.rotation.y = .18; devices.add(laptop);
-part(laptop, RB(6, .24, 4, .1), clay(0xc8d0e8, { roughness: .35, metalness: .4 }), 0, 0, 0);
-part(laptop, new THREE.BoxGeometry(5.2, .02, 2.2), clay(0x232a55), 0, .13, -.4, false);
-const lid = new THREE.Group(); lid.position.set(0, .12, -1.95); laptop.add(lid);
-part(lid, RB(6, 3.8, .14, .1), clay(0x1a1f45, { roughness: .35, metalness: .3 }), 0, 1.9, 0);
-const lapScreen = new THREE.Mesh(new THREE.PlaneGeometry(5.6, 3.45), new THREE.MeshBasicMaterial({ map: lapTex })); lapScreen.position.set(0, 1.9, .075); lid.add(lapScreen);
+const alu = new THREE.MeshPhysicalMaterial({ color: 0xb9c0cc, roughness: .28, metalness: .92, clearcoat: .3 });
+const blackGlass = new THREE.MeshPhysicalMaterial({ color: 0x07080c, roughness: .05, metalness: .2, clearcoat: 1 });
+part(laptop, RB(6, .2, 4, .12), alu, 0, 0, 0);
+{ const kb = new THREE.Mesh(new THREE.PlaneGeometry(5.2, 2.2), new THREE.MeshStandardMaterial({ map: keyboardTex(), roughness: .6 })); kb.rotation.x = -Math.PI / 2; kb.position.set(0, .101, -.45); laptop.add(kb); }
+part(laptop, RB(2.2, .01, 1.25, .004), new THREE.MeshStandardMaterial({ color: 0xa9b0bd, roughness: .35, metalness: .7 }), 0, .101, 1.2, false);   // trackpad
+for (const x of [-2.75, 2.75]) part(laptop, new THREE.BoxGeometry(.18, .012, 1.6), new THREE.MeshStandardMaterial({ color: 0x2a2e38, roughness: .8 }), x, .101, -.5, false);   // speaker grilles
+const lid = new THREE.Group(); lid.position.set(0, .1, -1.95); laptop.add(lid);
+part(lid, RB(6, 3.8, .12, .12), alu, 0, 1.9, 0);
+part(lid, new THREE.PlaneGeometry(5.92, 3.72), blackGlass, 0, 1.9, .062, false);
+part(lid, new THREE.CircleGeometry(.035, 12), new THREE.MeshBasicMaterial({ color: 0x1a2a3a }), 0, 3.72, .064, false);
+const lapScreen = new THREE.Mesh(new THREE.PlaneGeometry(5.6, 3.45), new THREE.MeshBasicMaterial({ map: lapTex })); lapScreen.position.set(0, 1.92, .066); lid.add(lapScreen);
 const ownPhone = new THREE.Group(); ownPhone.position.set(4.7, 1.5, 1.3); ownPhone.rotation.y = -.32; devices.add(ownPhone);
-part(ownPhone, RB(1.45, 2.95, .14, .18), clay(0x1a1f45, { roughness: .35, metalness: .3 }), 0, 0, 0);
-const phoneScreen = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 2.74), new THREE.MeshBasicMaterial({ map: ownTex })); phoneScreen.position.z = .075; ownPhone.add(phoneScreen);
+part(ownPhone, RB(1.45, 2.95, .14, .2), new THREE.MeshPhysicalMaterial({ color: 0x3a3d45, roughness: .3, metalness: .9 }), 0, 0, 0);
+part(ownPhone, RB(1.39, 2.89, .02, .17), blackGlass, 0, 0, .066, false);
+for (const [y, h] of [[.7, .3], [.25, .22], [-.05, .22]]) part(ownPhone, RB(.03, h, .06, .012), new THREE.MeshPhysicalMaterial({ color: 0x3a3d45, roughness: .3, metalness: .9 }), -.735, y, 0, false);
+part(ownPhone, RB(.5, .5, .04, .1), blackGlass, .38, 1.05, -.08);
+const phoneScreen = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 2.74), new THREE.MeshBasicMaterial({ map: ownTex })); phoneScreen.position.z = .078; ownPhone.add(phoneScreen);
 
 /* data streams from every shop up to the owner's screens */
 const STREAM_N = lowPower ? 150 : 340;
@@ -1014,18 +1117,11 @@ function update(dt, now) {
   const b1k = Math.max(.001, smooth(clamp01(ik * 1.6 - .25)));
   outlet.scale.y = b1k; pharmacy.scale.y = b1k; cafe.scale.y = b1k;
 
-  /* road pulses */
-  pulseMat.color.copy(PULSE_ON).lerp(PULSE_OFF, off);
-  const pv = Math.floor(PULSE_N * clamp01(ik * 1.3));
-  for (let i = 0; i < PULSE_N; i++) {
-    const p = pulseData[i];
-    if (i >= pv) { dmy.position.set(0, -50, 0); dmy.scale.setScalar(.0001); dmy.updateMatrix(); pulses.setMatrixAt(i, dmy.matrix); continue; }
-    p.o = (p.o + p.sp * dt * (1 - off * .85) + 1) % 1;
-    const [x1, z1, x2, z2] = MAIN_ROADS[p.r], hz = z1 === z2;
-    dmy.position.set(lerp(x1, x2, p.o) + (hz ? 0 : p.lane), .08, lerp(z1, z2, p.o) + (hz ? p.lane : 0));
-    dmy.rotation.set(0, hz ? 0 : Math.PI / 2, 0); dmy.scale.setScalar(1); dmy.updateMatrix(); pulses.setMatrixAt(i, dmy.matrix);
-  }
-  pulses.instanceMatrix.needsUpdate = true;
+  /* traffic, street lights, people */
+  traffic.update(Math.min(dt, .1), clamp01(ik * 1.3));
+  lamps.setLevel(city);
+  dockPoolMat.opacity = .55 * city; dockLampMat.color.setRGB(2.6, 2.5, 2.2).multiplyScalar(Math.max(.1, city));
+  for (const p of PEOPLE) animatePerson(p, time);
 
   /* 01 counter */
   roof.position.y = S.roof * 5.4; roof.rotation.z = S.roof * .05;
