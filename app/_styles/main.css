@@ -115,7 +115,8 @@
   .su-f{display:flex;flex-direction:column;gap:5px;margin-bottom:10px;font-size:12.5px;font-weight:600;color:#9fb0ea}
   .su-f input{height:44px;padding:0 14px;border-radius:12px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.06);color:#fff;font:500 15px var(--sans);outline:none;transition:border-color .2s}
   .su-f input:focus{border-color:#10CCF9}
-  .su-2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .su-2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+  .su-f input{width:100%;min-width:0}
   .su-err{min-height:1.2em;margin:2px 0 10px;font-size:13px;font-weight:600;color:#F4DA07}
   .su-err:empty{min-height:0;margin:0}
   .su-done-t{font-size:14.5px;line-height:1.55;color:#c9d4ff;margin:0 0 16px}
@@ -435,6 +436,7 @@
     .cta .pc > p{margin:0 0 22px}
     .cta.has-setup .pc{max-width:100%}
     .cta.has-setup h2{font-size:28px;margin-bottom:8px}
+    .cta.su-form-open h2,.cta.su-form-open .kicker{display:none}
     .cta.has-setup .pc > p{display:none}
     .su-step{padding:14px;border-radius:18px}
     .su-h{font-size:16px;margin-bottom:8px}

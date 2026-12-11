@@ -755,9 +755,28 @@ const shopLight = lookMat(new THREE.PointLight(0xfff1de, 5.5, 10, 1.6), { color:
 /* roof (lifts off when the camera dives in) */
 const roof = new THREE.Group(); outlet.add(roof);
 const roofMat = lookMat(clay(0x5a5d63, { transparent: true }), { color: 0x2c3482 });
-const roofSign = new THREE.MeshStandardMaterial({ color: 0x0d1022, emissive: 0xffffff, emissiveMap: signTex('SUPERMARKET', SHOP.grocery.col, 768, 96), emissiveIntensity: 1.8, transparent: true });
+/* the roof sign is redrawn with the visitor's business name in the last chapter (SIGN.k pulls the camera in to it) */
+const SIGN = { k: 0, glow: 1, text: '' };
+const signCv = document.createElement('canvas'); signCv.width = 768; signCv.height = 96;
+const signMap = new THREE.CanvasTexture(signCv); signMap.colorSpace = THREE.SRGBColorSpace; signMap.anisotropy = 8;
+function drawSign(text) {
+  SIGN.text = text;
+  const x = signCv.getContext('2d'), w = 768, h = 96, room = w - 64;
+  x.fillStyle = '#0d1022'; x.fillRect(0, 0, w, h); x.fillStyle = SHOP.grocery.col; x.fillRect(0, h - 8, w, 8);
+  let fs = 58; x.font = FI(800, fs);
+  while (x.measureText(text).width > room && fs > 30) { fs -= 2; x.font = FI(800, fs); }
+  if (x.measureText(text).width > room) {
+    const g = typeof Intl.Segmenter === 'function' ? [...new Intl.Segmenter().segment(text)].map(q => q.segment) : Array.from(text);
+    while (g.length > 1 && x.measureText(g.join('') + '…').width > room) g.pop();
+    text = g.join('').trimEnd() + '…';
+  }
+  x.fillStyle = '#fff'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(text, w / 2, h / 2 - 2);
+  signMap.needsUpdate = true;
+}
+drawSign('SUPERMARKET'); document.fonts?.ready.then(() => drawSign(SIGN.text));
+const roofSign = new THREE.MeshStandardMaterial({ color: 0x0d1022, emissive: 0xffffff, emissiveMap: signMap, emissiveIntensity: 1.8, transparent: true });
 part(roof, RB(7.8, .24, 5.8, .08), roofMat, 0, 2.92, 0);
-part(roof, RB(4.6, .56, .12, .05), roofSign, 0, 3.36, 2.62, false);
+const signMesh = part(roof, RB(4.6, .56, .12, .05), roofSign, 0, 3.36, 2.62, false);
 part(roof, new THREE.CylinderGeometry(.3, .3, .5, 16), clay(0x15161b, { roughness: .55, transparent: true }), -2.9, 3.29, -2);
 for (const x of [1.6, 2.4]) part(roof, RB(.6, .4, .45, .04), clay(0xe7e9ee, { roughness: .5, transparent: true }), x, 3.24, -1.9);
 /* parked scooters and a car out front */
@@ -1406,7 +1425,7 @@ if (setupEl) {
   const LIM = { branches: [1, 50], counters: [1, 20] };
   const TYPE_NAME = { grocery: 'Supermarket', pharmacy: 'Pharmacy', cafe: 'Cafe', bakery: 'Bakery', fashion: 'Fashion', electronics: 'Electronics' };
   const ALL_NAMES = ['Kochi', ...BRANCHES.map(b => b.name)];
-  let touched = false, inDemo = false, suVis = 0;
+  let touched = false, inDemo = false, suVis = 0, step = 'build';
   const pl = (n, one, many) => `${n.toLocaleString('en-IN')} ${n === 1 ? one : many}`;
   const summary = () => `${pl(SU.branches, 'branch', 'branches')} · ${pl(SU.counters, 'billing counter', 'billing counters')} each (${(SU.branches * SU.counters).toLocaleString('en-IN')} in all) · ${SU.types.map(t => TYPE_NAME[t]).join(', ')}`;
 
@@ -1445,13 +1464,13 @@ if (setupEl) {
   /* labels over each branch while the builder is on screen */
   const BR_POS = [V(0, 6.2, 1.5), ...BRANCHES.map(b => V(b.c.x, 6.2, b.c.z + 1.5))];
   const brLabs = BR_POS.map((p, i) => {
-    const L = label(`<span class="dot"></span>${ALL_NAMES[i]} <small class="sv"></small>`, 'cyan', p, () => suVis * (i === 0 ? 1 : BRANCHES[i - 1].keepK > .9 ? BRANCHES[i - 1].lit : 0));
-    L.sv = L.el.querySelector('.sv'); return L;
+    const L = label(`<span class="dot"></span><span class="nm">${ALL_NAMES[i]}</span> <small class="sv"></small>`, 'cyan', p, () => (1 - SIGN.k) * suVis * (i === 0 ? 1 : BRANCHES[i - 1].keepK > .9 ? BRANCHES[i - 1].lit : 0));
+    L.sv = L.el.querySelector('.sv'); L.nm = L.el.querySelector('.nm'); return L;
   });
-  const moreLab = label(`${IC.key}<span class="sv"></span>`, 'ok', V(-15, 5, -38), () => suVis * (SU.branches > 4 ? 1 : 0));
+  const moreLab = label(`${IC.key}<span class="sv"></span>`, 'ok', V(-15, 5, -38), () => (1 - SIGN.k) * suVis * (SU.branches > 4 ? 1 : 0));
   moreLab.sv = moreLab.el.querySelector('.sv');
   gsap.ticker.add((t, dms) => { suVis += ((inDemo ? 1 : 0) - suVis) * Math.min(1, (dms / 1000) * 4); });
-  ScrollTrigger.create({ trigger: demoSec, start: 'top 45%', end: 'bottom top', onToggle: st => { inDemo = st.isActive; apply(); } });
+  ScrollTrigger.create({ trigger: demoSec, start: 'top 45%', end: 'bottom top', onToggle: st => { inDemo = st.isActive; apply(); camTo(); } });
 
   /* ---- the controls ---- */
   const outs = { branches: setupEl.querySelector('[data-v=branches]'), counters: setupEl.querySelector('[data-v=counters]') };
@@ -1476,7 +1495,28 @@ if (setupEl) {
 
   /* ---- the demo request ---- */
   const steps = [...setupEl.querySelectorAll('.su-step')], form = setupEl.querySelector('.su-form'), err = form.querySelector('.su-err');
-  const show = name => { steps.forEach(st => { st.hidden = st.dataset.step !== name; }); };
+
+  const show = name => { step = name; demoSec.classList.toggle('su-form-open', name === 'form'); steps.forEach(st => { st.hidden = st.dataset.step !== name; }); setName(); camTo(name === 'done' ? 1.8 : 0); };
+
+  /* their name on the shop sign: typed into "Business name", the first outlet's roof sign lights up with it,
+     the camera glides in while the form is open, then pulls back to show the chain with their name on every branch */
+  const bizIn = form.querySelector('[name=business]');
+  function camTo(delay = 0) {
+    const k = inDemo && step === 'form' ? 1 : 0;
+    if (!inDemo) { gsap.killTweensOf(SIGN, 'k'); SIGN.k = 0; return; }
+    gsap.to(SIGN, { k, duration: reduce ? 0 : 1.1, delay: reduce ? 0 : delay, ease: 'power2.inOut', overwrite: 'auto' });
+  }
+  function setName() {
+    const biz = bizIn.value.replace(/[\u0000-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim().slice(0, 60);
+    const text = biz ? biz.toLocaleUpperCase('en-IN') : step === 'form' ? 'YOUR SHOP NAME' : 'SUPERMARKET';
+    brLabs.forEach((L, i) => { L.nm.textContent = biz ? `${biz} · ${ALL_NAMES[i]}` : ALL_NAMES[i]; });
+    if (text === SIGN.text) return;
+    drawSign(text);
+    if (reduce) return;
+    gsap.fromTo(SIGN, { glow: 2.4 }, { glow: 1, duration: .9, ease: 'power2.out', overwrite: 'auto' });
+    gsap.fromTo(signMesh.scale, { y: 1.22 }, { y: 1, duration: .5, ease: 'back.out(3)', overwrite: true });
+  }
+  bizIn.addEventListener('input', setName);
   setupEl.querySelector('.su-next').addEventListener('click', () => { touched = true; apply(); show('form'); form.querySelector('input').focus({ preventScroll: true }); });
   form.querySelector('.su-back').addEventListener('click', () => { show('build'); setupEl.querySelector('.su-next').focus({ preventScroll: true }); });
   setupEl.querySelector('.su-again').addEventListener('click', () => { show('build'); });
@@ -1539,6 +1579,7 @@ function update(dt, now) {
   tB.set(S.cx, S.cy, S.cz).sub(tA).applyAxisAngle(Y, S.rot);
   const ik = intro.k; tB.multiplyScalar(distK() * (1 + (1 - ik) * .9)); tB.y += (1 - ik) * 26; tB.add(tA);
   if (S.follow > .001) { tC.copy(truck.position).add(FOLLOW_OFF); tB.lerp(tC, S.follow); tC.copy(truck.position); tC.y += .8; tA.lerp(tC, S.follow); }
+  if (SIGN.k > .001) { const pk = portrait ? 1.35 : 1; tC.set(3.2 * pk, 7.4 * pk, 14.5 * pk); tB.lerp(tC, SIGN.k); tC.set(-.4, portrait ? 1.4 : 2.3, 0); tA.lerp(tC, SIGN.k); }
   const k = first || reduce ? 1 : 1 - Math.exp(-dt * 5);
   camPos.lerp(tB, k); lookPos.lerp(tA, k); first = false;
   smx += (mx - smx) * Math.min(1, dt * 2.5); smy += (my - smy) * Math.min(1, dt * 2.5);
@@ -1596,7 +1637,7 @@ function update(dt, now) {
   /* 01 counter */
   roof.position.y = S.roof * 5.4; roof.rotation.z = S.roof * .05;
   roofMat.opacity = 1 - S.roof * .5; roofSign.opacity = 1 - S.roof * .5;
-  roofSign.emissiveIntensity = 1.8 * city;
+  roofSign.emissiveIntensity = 1.8 * city * SIGN.glow;
   heroCounter.strip.material.emissiveIntensity = S.screen * 1.8;
   let mode = 'off';
   if (S.screen > .5) {
