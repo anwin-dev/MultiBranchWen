@@ -17,6 +17,7 @@ import {
   RBx, poolTex, asphaltTex, cartonTex, corrugatedTex, hazardTex, tileTex, keyboardTex, storeTex, awningTex, signTex, facadeTextures,
   makeTruck, buildTraffic, placeInstances, makeScooter, makeSedan, vehicleMats, makePerson, animatePerson, buildStreetLights, buildTrees, makeForklift,
 } from './models.js';
+import { createSound } from './audio.js';
 
 export default async function init() {
 // Expose the globals exactly as the CDN <script> tags did (some code checks window.Lenis etc.)
@@ -1045,9 +1046,10 @@ gsap.to(['.hero .pc', '.skip-story'], { opacity: 0, y: -30, ease: 'none', immedi
 
 /* chapter rail */
 const rail = document.querySelector('.rail');
-chs.forEach(c => {
+const sound = createSound({ button: document.querySelector('.snd') });
+chs.forEach((c, ci) => {
   const a = document.createElement('a'); a.href = '#' + c.id; a.innerHTML = `<span>${c.dataset.title}</span><i></i>`; rail.appendChild(a);
-  ScrollTrigger.create({ trigger: c, start: 'top 50%', end: 'bottom 50%', toggleClass: { targets: a, className: 'on' } });
+  ScrollTrigger.create({ trigger: c, start: 'top 50%', end: 'bottom 50%', toggleClass: { targets: a, className: 'on' }, onToggle: st => { if (st.isActive) sound.setChapter(ci); } });
 });
 let storyOn = true;
 ScrollTrigger.create({ trigger: storyEl, start: 'top bottom', end: 'bottom top', onToggle: st => { storyOn = st.isActive; } });
@@ -1122,6 +1124,7 @@ function update(dt, now) {
   lamps.setLevel(city);
   dockPoolMat.opacity = .55 * city; dockLampMat.color.setRGB(2.6, 2.5, 2.2).multiplyScalar(Math.max(.1, city));
   for (const p of PEOPLE) animatePerson(p, time);
+  sound.update(S, dt, { city, time });
 
   /* 01 counter */
   roof.position.y = S.roof * 5.4; roof.rotation.z = S.roof * .05;

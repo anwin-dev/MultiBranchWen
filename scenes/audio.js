@@ -1,0 +1,307 @@
+/* Sound for the scroll story: a narrated tour, a soft city ambience and
+   effects tied to the story state. Sound is on by default; browsers only
+   let a page start audio after the visitor's first click, tap or key press,
+   so it starts then (a small hint says so). Turning it off is remembered.
+   The effects are synthesised with Web Audio; the voice lines are files. */
+
+const VO_COUNT = 13;                     // one line per story chapter, public/audio/vo/00.mp3 … 12.mp3
+const VO_URL = i => `/audio/vo/${String(i).padStart(2, '0')}.mp3`;
+const UPI_URL = '/audio/fx/upi-received.mp3';   // speaker-box style "payment received" announcement
+const PREF = 'rt-sound';
+const PENTA = [1046.5, 1174.7, 1318.5, 1568, 1760, 2093];   // data blips stay in one key
+
+export function createSound({ button }) {
+  let ctx = null, on = true, started = false, master, amb, sfx, vo, pad, padFilter, hum, engine, engFilter, noiseBuf;
+  const voBufs = new Array(VO_COUNT).fill(null);
+  let upiBuf = null;
+  let voSrc = null, voGain = null, voIdx = -1, chapter = -1, pending = 0;
+  const prev = {};
+  let lastTruck = 0, nextBlip = 0, saleTick = -1;
+  try { on = localStorage.getItem(PREF) !== '0'; } catch {}
+
+  /* hint shown while sound is on but waiting for the first click */
+  const tip = document.createElement('span');
+  tip.className = 'snd-tip'; tip.setAttribute('aria-hidden', 'true');
+  tip.textContent = matchMedia('(hover: none)').matches ? 'Tap anywhere for sound' : 'Click anywhere to hear the tour';
+  button.insertAdjacentElement('afterend', tip);
+
+  /* ---------- graph ---------- */
+  function build() {
+    ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -18; comp.ratio.value = 3;
+    master = ctx.createGain(); master.gain.value = 0;
+    master.connect(comp).connect(ctx.destination);
+    amb = ctx.createGain(); amb.gain.value = .55; amb.connect(master);
+    sfx = ctx.createGain(); sfx.gain.value = .7; sfx.connect(master);
+    vo = ctx.createGain(); vo.gain.value = 1.15; vo.connect(master);
+
+    // shared noise buffer (brown-ish)
+    noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+    const d = noiseBuf.getChannelData(0); let last = 0;
+    for (let i = 0; i < d.length; i++) { last = (last + .02 * (Math.random() * 2 - 1)) / 1.02; d[i] = last * 3.5; }
+
+    // distant city hum
+    hum = ctx.createBufferSource(); hum.buffer = noiseBuf; hum.loop = true;
+    const hf = ctx.createBiquadFilter(); hf.type = 'lowpass'; hf.frequency.value = 520;
+    const hg = ctx.createGain(); hg.gain.value = .22;
+    hum.connect(hf).connect(hg).connect(amb); hum.start();
+
+    // warm pad: a slow, open chord
+    padFilter = ctx.createBiquadFilter(); padFilter.type = 'lowpass'; padFilter.frequency.value = 900; padFilter.Q.value = .4;
+    pad = ctx.createGain(); pad.gain.value = .05;
+    padFilter.connect(pad).connect(amb);
+    [110, 164.81, 220.5, 277.18, 329.63].forEach((f, i) => {
+      const o = ctx.createOscillator(); o.type = i % 2 ? 'triangle' : 'sine'; o.frequency.value = f;
+      const lfo = ctx.createOscillator(); lfo.frequency.value = .05 + i * .021;
+      const lg = ctx.createGain(); lg.gain.value = f * .004; lfo.connect(lg).connect(o.detune);
+      const g = ctx.createGain(); g.gain.value = 1 / (1 + i * .6);
+      o.connect(g).connect(padFilter); o.start(); lfo.start();
+    });
+
+    // truck engine: low saw + rumble, gain driven by truck motion
+    engFilter = ctx.createBiquadFilter(); engFilter.type = 'lowpass'; engFilter.frequency.value = 220;
+    engine = ctx.createGain(); engine.gain.value = 0;
+    engFilter.connect(engine).connect(sfx);
+    const e1 = ctx.createOscillator(); e1.type = 'sawtooth'; e1.frequency.value = 42;
+    const e2 = ctx.createOscillator(); e2.type = 'square'; e2.frequency.value = 21.3;
+    const eg2 = ctx.createGain(); eg2.gain.value = .35;
+    const en = ctx.createBufferSource(); en.buffer = noiseBuf; en.loop = true;
+    const eng = ctx.createGain(); eng.gain.value = 1.6;
+    e1.connect(engFilter); e2.connect(eg2).connect(engFilter); en.connect(eng).connect(engFilter);
+    e1.start(); e2.start(); en.start();
+    engine.userData = { e1, e2 };
+
+    document.addEventListener('visibilitychange', () => {
+      if (!ctx) return;
+      if (document.hidden) ctx.suspend(); else if (on) ctx.resume();
+    });
+  }
+
+  /* ---------- little synth voices ---------- */
+  function tone(freq, t0, dur, { type = 'sine', gain = .25, to = null, attack = .005, dest = sfx, pan = 0 } = {}) {
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = type; o.frequency.setValueAtTime(freq, t0);
+    if (to) o.frequency.exponentialRampToValueAtTime(to, t0 + dur);
+    g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(gain, t0 + attack);
+    g.gain.exponentialRampToValueAtTime(.0001, t0 + dur);
+    let out = g;
+    if (pan && ctx.createStereoPanner) { const p = ctx.createStereoPanner(); p.pan.value = pan; g.connect(p); out = p; }
+    o.connect(g); out.connect(dest); o.start(t0); o.stop(t0 + dur + .05);
+  }
+  function noise(t0, dur, { freq = 1200, q = .7, gain = .2, type = 'bandpass', sweep = null } = {}) {
+    const s = ctx.createBufferSource(); s.buffer = noiseBuf;
+    const f = ctx.createBiquadFilter(); f.type = type; f.frequency.setValueAtTime(freq, t0); f.Q.value = q;
+    if (sweep) f.frequency.exponentialRampToValueAtTime(sweep, t0 + dur);
+    const g = ctx.createGain(); g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(gain, t0 + dur * .3);
+    g.gain.exponentialRampToValueAtTime(.0001, t0 + dur);
+    s.connect(f).connect(g).connect(sfx); s.start(t0, Math.random()); s.stop(t0 + dur + .05);
+  }
+  function bell(f, t0, gain = .18) {             // small struck bell: a few inharmonic partials
+    [[1, 1], [2.76, .5], [5.4, .25], [8.93, .12]].forEach(([m, a]) => tone(f * m, t0, 1.6 / Math.sqrt(m), { gain: gain * a, attack: .002 }));
+  }
+  function coins(t0, n = 5, gain = .07) {        // a few coins landing
+    for (let i = 0; i < n; i++) {
+      const tt = t0 + i * (.05 + Math.random() * .05), f = 3200 + Math.random() * 1800;
+      tone(f, tt, .18, { gain, attack: .001 }); tone(f * 1.48, tt, .12, { gain: gain * .5, attack: .001 });
+    }
+  }
+  function playBuf(buf, t0, gain = 1) {
+    const s = ctx.createBufferSource(), g = ctx.createGain(); g.gain.value = gain;
+    s.buffer = buf; s.connect(g).connect(master); s.start(t0); return s;
+  }
+  const FX = {
+    whoosh: () => { const t = ctx.currentTime; noise(t, .55, { freq: 300, sweep: 2400, q: 1.2, gain: .09 }); },
+    beep: () => { const t = ctx.currentTime; tone(2350, t, .09, { type: 'square', gain: .05 }); },
+    screen: () => { const t = ctx.currentTime; tone(520, t, .25, { gain: .08, to: 1040 }); },
+    qr: () => { const t = ctx.currentTime; tone(880, t, .18, { gain: .08 }); tone(1320, t + .09, .22, { gain: .07 }); },
+    // customer's phone camera locks on to the QR
+    phoneScan: () => { const t = ctx.currentTime; noise(t, .12, { freq: 5000, q: 2, gain: .05 }); tone(1760, t + .1, .08, { type: 'square', gain: .045 }); tone(2637, t + .2, .12, { type: 'square', gain: .045 }); },
+    // UPI success: bright two-note chime, a coin shimmer, then the speaker-box announcement
+    paid: () => {
+      const t = ctx.currentTime;
+      tone(1318.5, t, .5, { type: 'triangle', gain: .16 }); tone(1975.5, t + .12, .8, { type: 'triangle', gain: .15 });
+      bell(2637, t + .12, .08); coins(t + .2, 6, .05);
+      if (upiBuf) {
+        const at = t + .75, end = at + upiBuf.duration;
+        playBuf(upiBuf, at, 1.25);
+        // let the announcement cut through the narrator
+        vo.gain.cancelScheduledValues(t); vo.gain.setValueAtTime(vo.gain.value, t);
+        vo.gain.linearRampToValueAtTime(.3, at); vo.gain.setValueAtTime(.3, end); vo.gain.linearRampToValueAtTime(1.15, end + .4);
+      }
+    },
+    coinFly: () => { const t = ctx.currentTime; noise(t, .6, { freq: 1800, sweep: 7000, q: 4, gain: .05 }); [0, .08, .16, .24].forEach((d, i) => tone(2093 * (1 + i * .25), t + d, .25, { gain: .035 })); },
+    vault: () => { const t = ctx.currentTime; tone(140, t, .25, { gain: .2, to: 70 }); noise(t, .1, { freq: 2500, q: 3, gain: .07 }); coins(t + .05, 8, .05); tone(1568, t + .3, .6, { type: 'triangle', gain: .06 }); },
+    offline: () => { const t = ctx.currentTime; tone(660, t, .35, { type: 'triangle', gain: .1, to: 180 }); noise(t, .3, { freq: 900, gain: .04 }); },
+    synced: () => { const t = ctx.currentTime; [784, 988, 1175, 1568].forEach((f, i) => tone(f, t + i * .07, .4, { gain: .07, type: 'triangle' })); },
+    ping: () => { const t = ctx.currentTime; tone(1046, t, .35, { gain: .1 }); tone(1568, t + .12, .45, { gain: .08 }); },
+    approve: () => { const t = ctx.currentTime; tone(1400, t, .05, { type: 'square', gain: .05 }); tone(700, t + .05, .08, { gain: .06 }); },
+    door: () => { const t = ctx.currentTime; noise(t, .9, { freq: 260, sweep: 520, q: 3, gain: .12 }); },
+    horn: () => { const t = ctx.currentTime; [0, .22].forEach(d => { tone(392, t + d, .16, { type: 'sawtooth', gain: .045, attack: .01 }); tone(466, t + d, .16, { type: 'sawtooth', gain: .035, attack: .01 }); }); },
+    delivery: () => { const t = ctx.currentTime; bell(1760, t, .14); bell(1760, t + .18, .12); },
+    thud: () => { const t = ctx.currentTime; tone(110, t, .3, { gain: .2, to: 48 }); noise(t, .12, { freq: 400, gain: .06, type: 'lowpass' }); },
+    // owner app: laptop and phone power up, data starts flowing, the dashboard fills
+    devices: () => { const t = ctx.currentTime; tone(196, t, 1.1, { type: 'triangle', gain: .08, to: 392, attack: .25 }); tone(587, t + .35, .9, { gain: .05, attack: .1 }); tone(784, t + .5, 1, { gain: .045, attack: .1 }); },
+    streamStart: () => { const t = ctx.currentTime; noise(t, 1.2, { freq: 600, sweep: 6000, q: 2.5, gain: .05 }); },
+    blip: (k) => { const t = ctx.currentTime; tone(PENTA[Math.floor(Math.random() * PENTA.length)], t, .14, { gain: .022 + .02 * k, attack: .002, pan: Math.random() * 1.6 - .8 }); },
+    sale: () => { const t = ctx.currentTime; tone(2793, t, .12, { gain: .035, attack: .001 }); tone(3729, t + .06, .2, { gain: .03, attack: .001 }); },
+    dashReady: () => { const t = ctx.currentTime; [1046.5, 1318.5, 1568, 2093].forEach((f, i) => tone(f, t + i * .06, .5, { type: 'triangle', gain: .05 })); },
+    shield: () => { const t = ctx.currentTime; tone(220, t, 1.2, { type: 'triangle', gain: .07, to: 440, attack: .3 }); },
+    voice: () => { const t = ctx.currentTime; tone(1175, t, .12, { gain: .07 }); tone(1568, t + .1, .18, { gain: .07 }); },
+  };
+
+  /* ---------- narration ---------- */
+  async function fetchBuf(url) {
+    try { const r = await fetch(url); if (!r.ok) return null; return await ctx.decodeAudioData(await r.arrayBuffer()); }
+    catch { return null; }
+  }
+  async function loadVo(i) {
+    if (voBufs[i] || !ctx) return voBufs[i];
+    voBufs[i] = await fetchBuf(VO_URL(i));
+    return voBufs[i];
+  }
+  function stopVo(fade = .35) {
+    if (!voSrc) return;
+    const t = ctx.currentTime;
+    voGain.gain.cancelScheduledValues(t); voGain.gain.setValueAtTime(voGain.gain.value, t); voGain.gain.linearRampToValueAtTime(0, t + fade);
+    voSrc.stop(t + fade + .02); voSrc = null; voIdx = -1;
+    duck(false);
+  }
+  function duck(d) {
+    const t = ctx.currentTime;
+    amb.gain.cancelScheduledValues(t); amb.gain.setTargetAtTime(d ? .22 : .55, t, .25);
+  }
+  async function playVo(i) {
+    const buf = await loadVo(i);
+    if (!buf || !on || !started || chapter !== i || voIdx === i) return;
+    stopVo(.25);
+    voGain = ctx.createGain(); voGain.gain.value = 1; voGain.connect(vo);
+    voSrc = ctx.createBufferSource(); voSrc.buffer = buf; voSrc.connect(voGain);
+    const src = voSrc; voIdx = i;
+    src.onended = () => { if (voSrc === src) { voSrc = null; voIdx = -1; duck(false); } };
+    duck(true); src.start(ctx.currentTime + .05);
+  }
+  function setChapter(i) {
+    if (i === chapter) return;
+    chapter = i;
+    if (!on || !started) return;
+    FX.whoosh();
+    clearTimeout(pending);
+    // wait until the visitor settles on a chapter, so fast scrolling doesn't stack lines
+    pending = setTimeout(() => { if (chapter === i) playVo(i); }, 650);
+    if (voIdx !== -1 && voIdx !== i) stopVo(.45);
+  }
+
+  /* ---------- on / off ---------- */
+  function render() {
+    button.classList.toggle('on', on && started);
+    button.classList.toggle('armed', on && !started);
+    tip.classList.toggle('show', on && !started);
+    button.setAttribute('aria-pressed', String(on));
+    button.setAttribute('aria-label', on ? 'Turn sound off' : 'Turn sound on for a narrated tour');
+    const tx = button.querySelector('.snd-t'); if (tx) tx.textContent = on ? 'Sound on' : 'Sound off';
+  }
+  // must run inside a click / tap / key handler
+  async function start() {
+    if (!ctx) build();
+    started = true; render();
+    await ctx.resume();
+    const t = ctx.currentTime;
+    master.gain.cancelScheduledValues(t); master.gain.setValueAtTime(master.gain.value, t); master.gain.linearRampToValueAtTime(.9, t + 1.2);
+    if (chapter >= 0) playVo(chapter);
+    if (!upiBuf) fetchBuf(UPI_URL).then(b => { upiBuf = b; });
+    for (let i = 0; i < VO_COUNT; i++) loadVo(i);
+  }
+  function enable() {
+    on = true;
+    try { localStorage.setItem(PREF, '1'); } catch {}
+    start();
+  }
+  function disable() {
+    on = false; render();
+    try { localStorage.setItem(PREF, '0'); } catch {}
+    if (!ctx) return;
+    stopVo(.2);
+    const t = ctx.currentTime;
+    master.gain.cancelScheduledValues(t); master.gain.setValueAtTime(master.gain.value, t); master.gain.linearRampToValueAtTime(0, t + .4);
+    setTimeout(() => { if (!on) { ctx.suspend(); started = false; render(); } }, 500);
+  }
+  let skipClick = false;
+  button.addEventListener('click', () => {
+    if (skipClick) { skipClick = false; return; }   // this press already started the sound
+    on ? disable() : enable();
+  });
+  // sound is on by default: start it on the visitor's first click, tap or key press
+  const firstGesture = e => {
+    if (!on || started) return;
+    if (e.target && e.target.closest && e.target.closest('.snd')) skipClick = e.type !== 'touchend';
+    start();
+  };
+  ['pointerdown', 'keydown', 'touchend'].forEach(n => window.addEventListener(n, firstGesture, { capture: true, passive: true }));
+  render();
+
+  /* ---------- per-frame: edges in the story state trigger effects ---------- */
+  const rise = (S, k, at = .5) => { const was = prev[k] ?? S[k]; prev[k] = S[k]; return was < at && S[k] >= at; };
+  // effects for this frame are queued; a jump across chapters (a rail link, "skip") would fire many at once, so those are dropped
+  const fire = [];
+  const q = (name, ...a) => fire.push(() => FX[name](...a));
+  function update(S, dt, info = {}) {
+    if (!on || !ctx || ctx.state !== 'running') { for (const k in S) prev[k] = S[k]; lastTruck = S.truck; return; }
+    const t = ctx.currentTime;
+
+    // ambience brightens with the city, dims when the internet drops
+    const city = info.city ?? 1;
+    padFilter.frequency.setTargetAtTime(380 + 1100 * city, t, .4);
+    pad.gain.setTargetAtTime(.035 + .03 * city, t, .5);
+
+    // 01–02 counter and UPI
+    if (rise(S, 'screen')) q('screen');
+    const was = prev.items ?? S.items; prev.items = S.items;
+    if (Math.floor(S.items) > Math.floor(was)) q('beep');
+    if (rise(S, 'qr', .3)) q('qr');
+    if (rise(S, 'phone', .85)) q('phoneScan');
+    if (rise(S, 'paid')) q('paid');
+    if (rise(S, 'coin', .05)) q('coinFly');
+    if (rise(S, 'vault', .6)) q('vault');
+    // 03 offline
+    if (rise(S, 'offline')) q('offline');
+    if (rise(S, 'synced')) q('synced');
+    // 06 warehouse
+    if (rise(S, 'ping', .95)) q('ping');
+    if (rise(S, 'approve')) q('approve');
+    if (rise(S, 'door', .2)) q('door');
+    if (rise(S, 'truck', .03)) q('horn');
+    if (rise(S, 'restock')) q('delivery');
+    // 07 growth
+    for (const k of ['drop1', 'drop2', 'drop3']) if (k in S && rise(S, k, .95)) q('thud');
+    // 08 owner app: devices power up, data streams in, every new sale ticks
+    if (rise(S, 'devices', .4)) q('devices');
+    if (rise(S, 'stream', .1)) q('streamStart');
+    if (rise(S, 'dash', .95)) q('dashReady');
+    if (S.devices > .5 && S.stream > .05) {
+      const now = performance.now();
+      if (now > nextBlip) { q('blip', S.stream); nextBlip = now + (140 + Math.random() * 220) / Math.max(.25, S.stream); }
+    }
+    if (S.devices > .5 && S.dash > .5 && S.stream > .5 && info.time != null) {
+      const tick = Math.floor(info.time * 1.6);          // the laptop's sales figure steps at this rate
+      if (saleTick !== -1 && tick !== saleTick) q('sale');
+      saleTick = tick;
+    } else saleTick = -1;
+    // 10–11
+    if ('shield' in S && rise(S, 'shield', .5)) q('shield');
+    if (rise(S, 'voice', .2)) q('voice');
+
+    if (fire.length <= 3) fire.forEach(f => f());
+    fire.length = 0;
+
+    // engine follows how fast the truck is moving along its route
+    const v = Math.abs(S.truck - lastTruck) / Math.max(dt, 1 / 120); lastTruck = S.truck;
+    const moving = S.truck > .005 && S.truck < .995;
+    const target = moving ? Math.min(.55, .12 + v * .9) : (S.load > .05 && S.truck < .005 ? .06 : 0);
+    engine.gain.setTargetAtTime(target, t, .15);
+    engFilter.frequency.setTargetAtTime(180 + Math.min(500, v * 900), t, .15);
+    engine.userData.e1.frequency.setTargetAtTime(38 + Math.min(40, v * 60), t, .2);
+  }
+
+  return { update, setChapter, get on() { return on; } };
+}
