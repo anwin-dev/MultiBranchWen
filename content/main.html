@@ -91,6 +91,19 @@
           <li data-k="go">Delivery on its way</li>
           <li data-k="in" class="g">Counted in, stock updated everywhere</li>
         </ol>
+        <div class="restock" hidden>
+          <p class="ask-h"><span class="ask-dot" aria-hidden="true"></span>Try it yourself</p>
+          <div class="rs-meter">
+            <span class="rs-lab">Rice 5 kg · Kochi shelf</span><b class="rs-pct">18%</b>
+            <span class="rs-bar" aria-hidden="true"><i></i></span>
+          </div>
+          <div class="rs-row">
+            <button class="rs-go" type="button">Start the restock</button>
+            <button class="rs-load" type="button" disabled>Load a crate</button>
+            <span class="rs-time" aria-hidden="true">10.0 s</span>
+          </div>
+          <p class="rs-st" aria-live="polite">The Kochi shelf is running low on rice. Can you restock it in 10 seconds?</p>
+        </div>
       </div></div>
     </section>
 
@@ -100,6 +113,28 @@
         <h2>Add a branch in minutes.</h2>
         <p>Activate a computer with a key, approve it, give staff their PINs. The new shop sells with your full catalogue and prices already there.</p>
         <div class="bcount"><b class="bn">1</b><span>branches on this map</span></div>
+        <div class="ask city" hidden>
+          <p class="ask-h"><span class="ask-dot" aria-hidden="true"></span>Ask the city</p>
+          <form class="ask-row" autocomplete="off">
+            <button class="ask-mic" type="button" aria-pressed="false" aria-label="Ask with your voice" title="Ask with your voice"><svg class="i-mic" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg><svg class="i-stop" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2.5"/></svg></button>
+            <input class="ask-in" type="text" maxlength="90" enterkeyhint="send" placeholder="Which branch is low on rice?" aria-label="Ask a question about your branches">
+            <button class="ask-go" type="submit" aria-label="Ask"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h13M13 6l6 6-6 6"/></svg></button>
+          </form>
+          <div class="ask-sug" role="group" aria-label="Example questions"></div>
+          <div class="city-a" hidden><p aria-live="polite"></p><button class="city-back" type="button">Show the whole city</button></div>
+          <div class="ask-foot">
+            <label class="ask-lang">Speak in <select aria-label="Language you will speak in"><option value="en-IN">English</option><option value="ml-IN">മലയാളം</option><option value="hi-IN">हिन्दी</option><option value="ta-IN">தமிழ்</option><option value="te-IN">తెలుగు</option></select></label>
+            <p class="ask-note" aria-live="polite">Sample shop data.</p>
+          </div>
+          <div class="mic-ask" role="dialog" aria-labelledby="city-mic-t" aria-describedby="city-mic-d" hidden>
+            <span class="mic-ask-i" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg></span>
+            <div class="mic-ask-c">
+              <p class="mic-ask-t" id="city-mic-t">Allow the microphone?</p>
+              <p class="mic-ask-d" id="city-mic-d"></p>
+              <div class="mic-ask-b"><button class="btn pri sm mic-yes" type="button">Allow microphone</button><button class="mic-no" type="button">Type instead</button></div>
+            </div>
+          </div>
+        </div>
       </div></div>
     </section>
 

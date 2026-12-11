@@ -813,9 +813,9 @@ const cust2 = person(0x1f8a6a, { long: true, pants: 0x6a2a4a }); cust2.position.
 const rush = new THREE.Group(); rush.visible = false; outlet.add(rush);
 const fest = buildFestival(scene, {
   outlet, shops: FEST_SHOPS, lowPower, reduce,
-  onBoom: b => { sound.cue('firework', b.dist, b.type); fwGlow = Math.min(.8, fwGlow + Math.min(1, 70 / b.dist) * .5); FW_COL.setHex(b.col); },
-  onLaunch: d => sound.cue('whistle', d),
-  onPattas: (offs, bigs, d) => sound.cue('pattas', offs, bigs, d),
+  onBoom: b => { sound.cue('firework', b.dist, b.type, b.rocket); fwGlow = Math.min(.8, fwGlow + Math.min(1, 70 / b.dist) * .5); FW_COL.setHex(b.col); },
+  onLaunch: (d, rise) => sound.cue('whistle', d, rise),
+  onPattas: d => sound.pattas(d),
 });
 [[2.42, 2.05, 0xd94f8a, 0x2a2f4a, true], [2.95, 2.27, 0x0e8aa8, 0x3a3f5a], [3.32, 2.46, 0xffffff, 0x51331f, true], [-1.68, 2.24, 0x2f9e44, 0x3a2a1a], [-1.26, 2.45, 0xf4b400, 0x1d2a4a, true], [.68, 2.24, 0x7b2fa8, 0x23263a], [1.1, 2.45, 0xe8401c, 0x30344a, true]]
   .forEach(([x, z, shirt, pants, long], i) => { const p = person(shirt, { pants, long }); p.position.set(x, .2, z); p.rotation.y = Math.PI - .35 - (i % 2) * .12; rush.add(p); });
@@ -1279,25 +1279,20 @@ function sayAloud(text) {
     speechSynthesis.speak(u);
   } catch {}
 }
-const askEl = document.querySelector('#c11 .ask');
-if (askEl && has3D) {
+/* a question box: typing, example chips and the browser's own speech recognition. The voice chapter
+   (the owner's phone answers) and the growth chapter (the city answers) each have one. */
+function voiceBox(askEl, { chips, settle, onAsk, onListen = () => {}, onPartial = () => {}, onCancel = () => {} }) {
   askEl.hidden = false;
   const form = askEl.querySelector('.ask-row'), input = askEl.querySelector('.ask-in'), mic = askEl.querySelector('.ask-mic'), sel = askEl.querySelector('select'), note = askEl.querySelector('.ask-note'), sug = askEl.querySelector('.ask-sug');
   const NOTE = note.textContent, setNote = s => { note.textContent = s || NOTE; };
   const nl = { ml: 'ml-IN', hi: 'hi-IN', ta: 'ta-IN', te: 'te-IN' }[(navigator.language || '').slice(0, 2)]; if (nl) sel.value = nl;
-  /* keep the phone in view: glide back to this chapter's resting point if the visitor has drifted off it */
-  /* 18.95 on the story timeline: the phone is fully framed (the chapter's own resting point sits right
-     before the camera leaves for the last chapter, so a small scroll there loses the phone) */
-  const settle = () => { const y = 18.95 * uPx(); if (Math.abs(scrollY - y) > innerHeight * .04) scrollToY(y, .9); };
   askEl.addEventListener('pointerdown', settle); askEl.addEventListener('focusin', settle);
   const ask = (text, code, en = '') => {
     text = text.trim().slice(0, 90); if (!text) return;
     settle();
-    const kind = matchKind(text);
-    live.q = { lang: LANG_NAME[code], q: text, en, a: V_ANS[kind], kind }; live.t0 = time - V_LISTEN; live.listening = false; live.spoken = false;
-    setNote(kind === 'help' ? 'Try asking about sales, stock, branches or UPI.' : '');
+    setNote(onAsk(text, code, en) || '');
   };
-  VQ.forEach(v => {
+  chips.forEach(v => {
     const b = document.createElement('button'), code = scriptOf(v.q);
     b.type = 'button'; b.className = 'ask-chip'; b.lang = code.slice(0, 2); b.textContent = v.q; b.title = v.en; b.setAttribute('aria-label', `${v.q} (${v.en})`);
     b.addEventListener('click', () => ask(v.q, code, v.en)); sug.appendChild(b);
@@ -1374,7 +1369,7 @@ if (askEl && has3D) {
     try { rec = new SR(); } catch { return; }
     const r = rec;
     r.lang = sel.value; r.interimResults = true; r.maxAlternatives = 1; r.continuous = false;
-    live.q = { lang: LANG_NAME[sel.value], q: '…', en: '', a: '', kind: 'help' }; live.listening = true; live.spoken = false;
+    onListen(sel.value);
     mic.classList.add('is-rec'); mic.setAttribute('aria-pressed', 'true'); mic.setAttribute('aria-label', 'Stop and send'); mic.title = 'Stop and send';
     askEl.classList.add('listening'); input.value = ''; input.placeholder = 'Listening… speak now';
     setNote('Speak now. Tap ■ or → when you’re done.');
@@ -1393,7 +1388,7 @@ if (askEl && has3D) {
     r.onnomatch = () => { failed = true; setNote('I heard you but couldn’t make out the words. Try again.'); };
     r.onresult = e => {
       let t = ''; for (const x of e.results) t += x[0].transcript;
-      heard = t; input.value = t; if (live.listening && live.q) live.q.q = t || '…';
+      heard = t; input.value = t; onPartial(t);
       if (t) setNote('Got it. Tap ■ or → to send, or keep talking.');
     };
     r.onerror = e => {
@@ -1418,7 +1413,7 @@ if (askEl && has3D) {
       askEl.classList.remove('listening'); input.value = ''; input.placeholder = PH;
       if (heard.trim()) ask(heard, sel.value);
       else {
-        live.listening = false; live.q = null; vT0 = time;
+        onCancel();
         if (!failed) setNote(wasLoud === false ? 'Your microphone didn’t pick up any sound. Check it isn’t muted and the right one is selected, then try again.'
           : wasLoud ? 'I heard sound but no words. Check the language under “Speak in”, then try again.'
           : 'I didn’t catch that. Tap the mic and try again, or type.');
@@ -1426,6 +1421,139 @@ if (askEl && has3D) {
     };
     try { r.start(); startMeter(r); } catch { r.onend(); }
   }
+  return { setNote };
+}
+const askEl = document.querySelector('#c11 .ask');
+if (askEl && has3D) {
+  /* keep the phone in view: glide back to this chapter's resting point if the visitor has drifted off it */
+  /* 18.95 on the story timeline: the phone is fully framed (the chapter's own resting point sits right
+     before the camera leaves for the last chapter, so a small scroll there loses the phone) */
+  const settle = () => { const y = 18.95 * uPx(); if (Math.abs(scrollY - y) > innerHeight * .04) scrollToY(y, .9); };
+  voiceBox(askEl, {
+    chips: VQ, settle,
+    onAsk: (text, code, en) => {
+      const kind = matchKind(text);
+      live.q = { lang: LANG_NAME[code], q: text, en, a: V_ANS[kind], kind }; live.t0 = time - V_LISTEN; live.listening = false; live.spoken = false;
+      return kind === 'help' ? 'Try asking about sales, stock, branches or UPI.' : '';
+    },
+    onListen: code => { live.q = { lang: LANG_NAME[code], q: '…', en: '', a: '', kind: 'help' }; live.listening = true; live.spoken = false; },
+    onPartial: t => { if (live.listening && live.q) live.q.q = t || '…'; },
+    onCancel: () => { live.listening = false; live.q = null; vT0 = time; },
+  });
+}
+
+/* 07 ask the city: a question about the branches flies the camera to the one that answers and lights it up.
+   Sample stock and sales; the sales match the voice chapter's answers. */
+const CITY = { k: 0, on: 0, c: V() };
+const CITY_ITEMS = [
+  { name: 'rice', unit: 'bags of Rice 5 kg', n: [42, 6, 31, 18], w: ['rice', 'ari', 'അരി', 'चावल', 'chawal', 'அரிசி', 'బియ్యం'] },
+  { name: 'milk', unit: 'packets of milk', n: [24, 30, 5, 16], w: ['milk', 'paal', 'പാൽ', 'പാല', 'दूध', 'பால்', 'పాలు'] },
+  { name: 'sugar', unit: 'packs of sugar', n: [35, 22, 27, 7], w: ['sugar', 'പഞ്ചസാര', 'चीनी', 'शक्कर', 'சர்க்கரை', 'చక్కెర'] },
+  { name: 'coconut oil', unit: 'bottles of coconut oil', n: [9, 25, 19, 28], w: ['oil', 'എണ്ണ', 'तेल', 'எண்ணெய்', 'నూనె'] },
+  { name: 'atta', unit: 'packs of atta', n: [26, 18, 12, 22], w: ['atta', 'flour', 'ആട്ട', 'आटा', 'மாவு', 'పిండి'] },
+  { name: 'tea', unit: 'packs of tea', n: [30, 14, 25, 4], w: ['tea', 'chai', 'ചായ', 'चाय', 'தேநீர்', 'టీ'] },
+];
+const CITY_LOW = 10;
+const CITY_NAMES = {
+  Kochi: ['kochi', 'cochin', 'കൊച്ചി', 'कोच्चि', 'கொச்சி', 'కొచ్చి'],
+  Thrissur: ['thrissur', 'trichur', 'തൃശ്ശൂ', 'തൃശൂ', 'त्रिशूर', 'திருச்சூர்', 'త్రిస్సూర్'],
+  Kozhikode: ['kozhikode', 'calicut', 'കോഴിക്കോ', 'कोझिकोड', 'கோழிக்கோடு', 'కోజికోడ్'],
+  Kannur: ['kannur', 'cannanore', 'കണ്ണൂ', 'कन्नूर', 'கண்ணூர்', 'కన్నూర్'],
+};
+const CW = {
+  sales: ['sale', 'sell', 'sold', 'revenue', 'business', 'busy', 'बिक्री', 'सेल', 'വിൽപ്പന', 'വില്പന', 'விற்பனை', 'అమ్మకాలు'],
+  most: ['most', 'top', 'best', 'highest', 'ahead', 'busiest', 'ज़्यादा', 'ज्यादा', 'सबसे', 'കൂടുതൽ', 'அதிக', 'ఎక్కువ'],
+  least: ['least', 'slow', 'worst', 'lowest sales', 'less', 'behind'],
+  low: ['low', 'running out', 'run out', 'out of', 'restock', 'stock', 'short', 'finish', 'ख़त्म', 'खत्म', 'स्टॉक', 'कम', 'സ്റ്റോക്ക', 'കുറവ', 'തീർ', 'ஸ்டாக்', 'குறைவ', 'స్టాక్', 'తక్కువ'],
+};
+const CITY_Q = [
+  { q: 'Which branch is low on rice?', en: 'Which branch is low on rice?' },
+  { q: 'Which branch sold the most today?', en: 'Which branch sold the most today?' },
+  { q: 'കണ്ണൂരിൽ എന്താണ് കുറവ്?', en: 'What is running low in Kannur?' },
+];
+function cityBranches() {
+  return [{ i: 0, name: 'Kochi', c: V(0, 0, 0), here: true }, ...BRANCHES.map((b, bi) => ({ i: bi + 1, name: b.name, c: b.c, here: b.keep }))]
+    .filter(b => b.here)
+    .map(b => ({ ...b, words: [b.name.toLowerCase(), ...(CITY_NAMES[b.name] || [])] }));
+}
+function cityAnswer(text) {
+  const t = text.toLowerCase(), has = ws => ws.some(w => t.includes(w));
+  const brs = cityBranches();
+  const br = brs.find(b => has(b.words)), item = CITY_ITEMS.find(it => has(it.w));
+  const lows = b => CITY_ITEMS.filter(it => it.n[b.i] < CITY_LOW);
+  const list = a => a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1];
+  const left = (it, b) => `${it.name} (${it.n[b.i]} left)`;
+  if (br && item) {
+    const n = item.n[br.i], low = n < CITY_LOW;
+    return { b: br, warn: low, tag: `${item.name} · ${n} left`, a: `${br.name} has ${n} ${item.unit} left.${low ? ' That’s low. Send stock from the warehouse.' : ' That’s fine for today.'}` };
+  }
+  if (br) {
+    const lo = lows(br);
+    return { b: br, warn: lo.length > 0, tag: lo.length ? `${lo.length} running low` : 'stock is fine',
+      a: `${br.name} sold ${inr(BR_SALES[br.i])} today. ${lo.length ? 'Running low: ' + list(lo.map(it => left(it, br))) + '.' : 'Nothing is running low.'}` };
+  }
+  if (item) {
+    const hi = has(CW.most) && !has(CW.low);
+    const b = brs.reduce((m, x) => (hi ? item.n[x.i] > item.n[m.i] : item.n[x.i] < item.n[m.i]) ? x : m, brs[0]), n = item.n[b.i];
+    if (hi) return { b, warn: false, tag: `${item.name} · ${n} left`, a: `${b.name} has the most ${item.name}: ${n} ${item.unit}.` };
+    return { b, warn: n < CITY_LOW, tag: `${item.name} · ${n} left`, a: `${b.name} is lowest on ${item.name}: only ${n} ${item.unit} left.${n < CITY_LOW ? ' Send stock from the warehouse.' : ''}` };
+  }
+  if (has(CW.sales) || has(CW.most) || has(CW.least)) {
+    const slow = has(CW.least) && !has(CW.most);
+    const b = brs.reduce((m, x) => (slow ? BR_SALES[x.i] < BR_SALES[m.i] : BR_SALES[x.i] > BR_SALES[m.i]) ? x : m, brs[0]);
+    return { b, warn: false, tag: inr(BR_SALES[b.i]) + ' today', a: slow ? `${b.name} is the slowest today, with ${inr(BR_SALES[b.i])} in sales.` : `${b.name} is ahead today, with ${inr(BR_SALES[b.i])} in sales.` };
+  }
+  if (has(CW.low)) {
+    const b = brs.reduce((m, x) => lows(x).length > lows(m).length ? x : m, brs[0]), lo = lows(b);
+    return { b, warn: true, tag: `${lo.length} running low`, a: `${b.name} needs stock most: ${list(lo.map(it => left(it, b)))}.` };
+  }
+  return null;
+}
+const cityMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false });
+const cityRing = ribbon(roundRectPts(-13.6, -7.4, 13.6, 7.4, 2.4), .42, .1, cityMat); cityRing.visible = false; scene.add(cityRing);
+const cityBeam = new THREE.Mesh(new THREE.CylinderGeometry(5.5, 5.5, 34, 48, 1, true), new THREE.ShaderMaterial({
+  uniforms: { uCol: { value: new THREE.Color() }, uOp: { value: 0 } },
+  // a hollow column of light: bright at its edges, clear in the middle so the shop stays visible
+  vertexShader: 'varying float vY; varying vec3 vN, vV; void main() { vY = position.y / 34. + .5; vec4 mv = modelViewMatrix * vec4(position, 1.); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }',
+  fragmentShader: 'uniform vec3 uCol; uniform float uOp; varying float vY; varying vec3 vN, vV; void main() { float e = pow(1. - abs(dot(vN, vV)), 2.5); gl_FragColor = vec4(uCol * 1.5, pow(1. - vY, 1.6) * uOp * (.04 + .5 * e)); }',
+  transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+}));
+cityBeam.visible = false; scene.add(cityBeam);
+const CITY_LP = V();
+const cityLab = label('', 'warn', () => CITY_LP.set(CITY.c.x, 7.6, CITY.c.z + 2), () => CITY.on);
+const cityEl = document.querySelector('#c7 .city');
+if (cityEl && has3D) {
+  const sec = cityEl.closest('.ch'), ans = cityEl.querySelector('.city-a'), ansP = ans.querySelector('p'), back = cityEl.querySelector('.city-back');
+  const REST7 = REST[7], T = d => reduce ? 0 : d;
+  let t0 = 0;
+  const settle = () => { const y = REST7 * uPx(); if (Math.abs(scrollY - y) > innerHeight * .04) scrollToY(y, .9); };
+  const reset = keepText => {
+    CITY.leaving = true;
+    gsap.to(CITY, { k: 0, on: 0, duration: T(.8), ease: 'power2.inOut', overwrite: true });
+    back.hidden = true; if (!keepText) { ans.hidden = true; sec.classList.remove('city-on'); }
+  };
+  back.addEventListener('click', () => reset(true));
+  CITY.away = () => { if (!CITY.leaving && CITY.k > .01 && performance.now() - t0 > 1500 && Math.abs(scrollY - REST7 * uPx()) > innerHeight * .6) reset(false); };
+  voiceBox(cityEl, {
+    chips: CITY_Q, settle,
+    onAsk: text => {
+      const r = cityAnswer(text);
+      if (!r) { reset(false); return 'Ask which branch is low on rice, milk or sugar, which sold the most, or about one branch by name.'; }
+      t0 = performance.now(); CITY.leaving = false;
+      CITY.c.copy(r.b.c);
+      const col = r.warn ? 0xf4da07 : 0x1ed62b;
+      cityMat.color.setHex(col).multiplyScalar(2.2); cityBeam.material.uniforms.uCol.value.setHex(col);
+      cityLab.el.className = 'tg ' + (r.warn ? 'warn' : 'ok');
+      cityLab.el.innerHTML = `<div class="tg-in">${r.warn ? IC.bell : IC.check}${r.b.name} <small>${r.tag}</small></div>`;
+      cityLab.shown = false;
+      ansP.textContent = r.a; ans.classList.toggle('ok', !r.warn); ans.hidden = false; back.hidden = false; sec.classList.add('city-on');
+      gsap.killTweensOf(CITY);
+      gsap.fromTo(CITY, { on: 0 }, { on: 1, duration: T(.6), delay: T(.6) });
+      gsap.to(CITY, { k: 1, duration: T(1.3), ease: 'power2.inOut' });
+      sound.cue('ping'); sayAloud(r.a);
+      return '';
+    },
+  });
 }
 
 /* 12 build your own setup: the visitor's branches, counters and shop types rebuild the city live and
@@ -1624,6 +1752,142 @@ if (netEl && has3D) {
   ui();
 }
 
+/* 06 try it: the Kochi shelf runs low; the visitor drags crates onto the truck (or taps "Load a crate"),
+   the truck drives to the outlet and the shelf refills */
+const RS_KEYS = ['wh', 'door', 'ping', 'approve', 'load', 'truck', 'follow', 'restock', 'labWh', 'labIn'];
+const RS = { active: false, playing: false, k: 0, hint: 0, view: { ...C.c6a }, vals: {}, snap: {}, wrote: {}, cr: null, drag: -1, loaded: 0 };
+const RS_VIEW = { cx: 14.6, cy: 7.2, cz: 9.6, lx: 20.4, ly: 1, lz: -1.3 };
+const RS_L = V(), RS_P = V(), RS_B = V();
+const rsZone = new THREE.Mesh(new THREE.PlaneGeometry(2.1, 1.35), new THREE.MeshBasicMaterial({ color: new THREE.Color(0x1ed62b).multiplyScalar(2), toneMapped: false, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }));
+rsZone.rotation.x = -Math.PI / 2; rsZone.position.set(-.83, .74, 0); rsZone.visible = false; truck.add(rsZone);
+const rsBed = () => truck.localToWorld(RS_B.set(-.83, 1, 0));
+label(`${IC.box}Drop the crates here`, 'ok', () => truck.localToWorld(RS_P.set(-.83, 2.6, 0)), () => RS.hint);
+const RS_Q = V();
+label(`${IC.box}Drag a crate`, 'warn', () => RS_Q.copy(DOCK[2]).add(V(0, 2.1, .6)), () => RS.playing && RS.cr && RS.cr.some(r => r.st === 'dock') ? RS.hint : 0);
+const rsEl = document.querySelector('#c6 .restock');
+if (rsEl && has3D) {
+  rsEl.hidden = false;
+  const sec = rsEl.closest('.ch'), goBtn = rsEl.querySelector('.rs-go'), loadBtn = rsEl.querySelector('.rs-load'), st = rsEl.querySelector('.rs-st'),
+    pctEl = rsEl.querySelector('.rs-pct'), bar = rsEl.querySelector('.rs-bar i'), timeEl = rsEl.querySelector('.rs-time');
+  const REST6 = REST[6], ST0 = st.textContent, T = d => reduce ? 0 : d, START = 18, N = 3;
+  const coarse = matchMedia('(pointer: coarse)').matches;
+  let y0 = 0, t0 = 0, tStart = 0, timing = false, outSaid = false, raf = 0;
+  const say = t => { if (st.textContent !== t) st.textContent = t; };
+  const setPct = p => { bar.style.setProperty('--p', p.toFixed(1) + '%'); pctEl.textContent = Math.round(p) + '%'; };
+  function tick() {
+    if (!timing) return;
+    const el = (performance.now() - tStart) / 1000, p = Math.max(0, START - el * START / 10);
+    timeEl.textContent = Math.max(0, 10 - el).toFixed(1) + ' s';
+    setPct(p);
+    if (p <= 0 && !outSaid) { outSaid = true; rsEl.classList.add('is-out'); say('Out of stock! Customers are waiting. Keep loading.'); }
+    raf = requestAnimationFrame(tick);
+  }
+  const bedFree = () => RS.cr && RS.cr.filter(r => r.st === 'dock').length;
+  const ui = () => { loadBtn.disabled = !RS.playing || !bedFree(); };
+  function start() {
+    t0 = performance.now();
+    const y = REST6 * uPx();
+    if (Math.abs(scrollY - y) > innerHeight * .04) scrollToY(y, .8);
+    y0 = y;
+    gsap.killTweensOf(RS.vals); gsap.killTweensOf(RS); RS.cr?.forEach(r => { gsap.killTweensOf(r); gsap.killTweensOf(r.p); });
+    if (!RS.active) { RS.vals = {}; RS.wrote = {}; RS.snap = {}; for (const k of RS_KEYS) RS.vals[k] = S[k]; RS.active = true; }
+    Object.assign(RS.vals, { wh: 1, door: 1, ping: 1, approve: 1, load: 0, truck: 0, follow: 0, restock: 0, labWh: 0, labIn: 0 });
+    Object.assign(RS.view, RS_VIEW);
+    gsap.to(RS, { k: 1, duration: T(.9), ease: 'power2.inOut' });
+    gsap.to(RS, { hint: 1, duration: T(.4), delay: T(.8) });
+    RS.cr = Array.from({ length: N }, (_, k) => ({ st: 'dock', home: DOCK[k].clone(), p: DOCK[k].clone(), from: V(), f: 0, slot: 0 }));
+    RS.loaded = 0; RS.drag = -1; RS.playing = true;
+    rsEl.classList.remove('is-out', 'is-full'); sec.classList.add('rs-on'); outSaid = false;
+    setPct(START); tStart = performance.now(); timing = true; cancelAnimationFrame(raf); raf = requestAnimationFrame(tick);
+    storyEl.style.touchAction = 'none';
+    goBtn.textContent = 'Start again';
+    say(coarse ? 'Drag the 3 crates onto the truck, or tap "Load a crate".' : 'Drag the 3 crates from the dock onto the truck, or press "Load a crate".');
+    ui();
+  }
+  function stop() {
+    if (!RS.active) return;
+    gsap.killTweensOf(RS.vals); gsap.killTweensOf(RS); RS.cr?.forEach(r => { gsap.killTweensOf(r); gsap.killTweensOf(r.p); });
+    RS.active = false; RS.stopReq = false; RS.playing = false; RS.k = 0; RS.hint = 0; RS.cr = null; RS.drag = -1;
+    timing = false; cancelAnimationFrame(raf);
+    storyEl.style.touchAction = ''; storyEl.style.cursor = ''; window.lenis?.start();
+    rsEl.classList.remove('is-out', 'is-full'); sec.classList.remove('rs-on');
+    setPct(START); timeEl.textContent = '10.0 s'; goBtn.textContent = 'Start the restock'; say(ST0); ui();
+  }
+  RS.stop = stop;
+  // checked every frame: leaving the chapter ends the game and gives the story back
+  RS.away = () => RS.drag < 0 && performance.now() - t0 > 1200 && Math.abs(scrollY - y0) > innerHeight * .6;
+  function load(k) {
+    const r = RS.cr[k]; if (!r || (r.st !== 'dock' && r.st !== 'drag')) return;
+    t0 = performance.now();
+    r.slot = RS.loaded++; r.st = 'fly'; r.from.copy(r.p); r.f = 0;
+    gsap.to(r, { f: 1, duration: T(.45), ease: 'power2.out', onComplete: () => { r.st = 'bed'; sound.cue('thud'); } });
+    if (RS.loaded < N) say(`${RS.loaded} of ${N} on the truck. Keep going.`);
+    else depart();
+    ui();
+  }
+  function depart() {
+    RS.playing = false; storyEl.style.touchAction = ''; storyEl.style.cursor = ''; gsap.to(RS, { hint: 0, duration: T(.25) });
+    say('Loaded. The truck is on its way to Kochi…');
+    const v = RS.vals;
+    gsap.delayedCall(T(.5), () => {
+      sound.cue('horn');
+      gsap.to(v, { door: 0, duration: T(.6) });
+      gsap.to(v, { follow: 1, duration: T(.5) }); gsap.to(RS, { k: 0, duration: T(.5) });
+      gsap.to(v, { truck: 1, duration: T(2.7), ease: 'power1.inOut', onComplete: arrive });
+      gsap.delayedCall(T(2.2), () => { Object.assign(RS.view, C.c6b); gsap.to(v, { follow: 0, duration: T(.5) }); gsap.to(RS, { k: 1, duration: T(.6) }); });
+    });
+  }
+  function arrive() {
+    timing = false; cancelAnimationFrame(raf);
+    const el = (performance.now() - tStart) / 1000;
+    gsap.to(RS.vals, { restock: 1, labIn: 1, duration: T(.6) });
+    sound.cue('delivery');
+    rsEl.classList.remove('is-out'); rsEl.classList.add('is-full'); setPct(100); timeEl.textContent = el.toFixed(1) + ' s';
+    say(el <= 10 ? `Restocked in ${el.toFixed(1)} s, before the shelf ran out. Counted in, stock updated everywhere.`
+      : `Restocked in ${el.toFixed(1)} s. Counted in, stock updated everywhere.`);
+    goBtn.textContent = 'Play again'; ui();
+  }
+  goBtn.addEventListener('click', start);
+  loadBtn.addEventListener('click', () => { const k = RS.cr ? RS.cr.findIndex(r => r.st === 'dock') : -1; if (k >= 0) load(k); });
+  /* dragging a crate: pick the nearest dock crate on screen, move it across a plane at dock height, drop it near the truck bed */
+  const ndc = new THREE.Vector2(), ray = new THREE.Raycaster(), plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -1.35), hit = V(), scr = V();
+  const toScreen = (p, rect) => { scr.copy(p).project(camera); return [(scr.x * .5 + .5) * rect.width, (-scr.y * .5 + .5) * rect.height]; };
+  function pick(e) {
+    const rect = canvas.getBoundingClientRect(), px = e.clientX - rect.left, py = e.clientY - rect.top;
+    let best = -1, bd = coarse ? 64 : 46;
+    RS.cr.forEach((r, k) => { if (r.st !== 'dock') return; const [sx, sy] = toScreen(r.p, rect), d = Math.hypot(sx - px, sy - py); if (d < bd) { bd = d; best = k; } });
+    return best;
+  }
+  // the story layer sits over the canvas, so listen on the window and leave the panel and controls alone
+  const onUI = e => e.target instanceof Element && e.target.closest('.pc, a, button, input, select, textarea, label, .nav, .rail, .fest-menu');
+  addEventListener('pointerdown', e => {
+    if (!RS.playing || RS.drag >= 0 || onUI(e)) return;
+    const k = pick(e); if (k < 0) return;
+    e.preventDefault(); t0 = performance.now();
+    RS.drag = k; RS.cr[k].st = 'drag'; gsap.killTweensOf(RS.cr[k].p);
+    window.lenis?.stop(); storyEl.style.cursor = 'grabbing';
+  });
+  addEventListener('pointermove', e => {
+    if (!RS.playing) { if (storyEl.style.cursor) storyEl.style.cursor = ''; return; }
+    if (RS.drag < 0) { storyEl.style.cursor = !onUI(e) && pick(e) >= 0 ? 'grab' : ''; return; }
+    const rect = canvas.getBoundingClientRect();
+    ndc.set((e.clientX - rect.left) / rect.width * 2 - 1, -(e.clientY - rect.top) / rect.height * 2 + 1);
+    ray.setFromCamera(ndc, camera);
+    if (ray.ray.intersectPlane(plane, hit)) RS.cr[RS.drag].p.copy(hit);
+  });
+  const drop = e => {
+    if (RS.drag < 0) return;
+    const k = RS.drag, r = RS.cr[k]; RS.drag = -1;
+    window.lenis?.start(); storyEl.style.cursor = '';
+    const rect = canvas.getBoundingClientRect(), [bx, by] = toScreen(rsBed(), rect);
+    const near = Math.hypot(e.clientX - rect.left - bx, e.clientY - rect.top - by) < Math.max(80, rect.width * .07) || Math.hypot(r.p.x - RS_B.x, r.p.z - RS_B.z) < 2.4;
+    if (near) load(k);
+    else { r.st = 'dock'; gsap.to(r.p, { x: r.home.x, y: r.home.y, z: r.home.z, duration: T(.35), ease: 'power2.out' }); say('Drop it on the green area of the truck.'); }
+  };
+  addEventListener('pointerup', drop); addEventListener('pointercancel', drop);
+  ui();
+}
+
 let storyOn = true;
 ScrollTrigger.create({ trigger: storyEl, start: 'top bottom', end: 'bottom top', onToggle: st => { storyOn = st.isActive; } });
 ScrollTrigger.create({ trigger: storyEl, start: 'bottom 60%', onEnter: () => rail.classList.add('off'), onLeaveBack: () => rail.classList.remove('off') });
@@ -1659,7 +1923,16 @@ let first = true, sxS = S.sx, mx = 0, my = 0, smx = 0, smy = 0, time = 0, last =
 addEventListener('pointermove', e => { mx = e.clientX / innerWidth * 2 - 1; my = e.clientY / innerHeight * 2 - 1; });
 const distK = () => portrait ? 1 + (H / W - 1) * .6 : 1;
 
+/* the restock game shows its own values only while a frame is drawn; the story's values go straight back
+   afterwards, so the timeline never loses track of them */
 function update(dt, now) {
+  if (RS.active && RS.away && RS.away()) RS.stopReq = true;
+  if (CITY.k > .01 && CITY.away) CITY.away();
+  if (RS.stopReq) RS.stop();
+  if (RS.active) for (const key of RS_KEYS) { RS.snap[key] = S[key]; S[key] = RS.vals[key]; }
+  try { drawFrame(dt, now); } finally { if (RS.active) Object.assign(S, RS.snap); }
+}
+function drawFrame(dt, now) {
   if (NET.active) for (const key of NET_KEYS) { if (S[key] !== NET.wrote[key]) NET.snap[key] = S[key]; S[key] = NET.wrote[key] = NET.vals[key]; }
   /* camera */
   tA.set(S.lx, S.ly, S.lz);
@@ -1667,6 +1940,8 @@ function update(dt, now) {
   const ik = intro.k; tB.multiplyScalar(distK() * (1 + (1 - ik) * .9)); tB.y += (1 - ik) * 26; tB.add(tA);
   if (S.follow > .001) { tC.copy(truck.position).add(FOLLOW_OFF); tB.lerp(tC, S.follow); tC.copy(truck.position); tC.y += .8; tA.lerp(tC, S.follow); }
   if (NET.k > .001) { const c = C.c3a; NET_L.set(c.lx, c.ly, c.lz); tC.set(c.cx, c.cy, c.cz).sub(NET_L).multiplyScalar(distK()).add(NET_L); tB.lerp(tC, NET.k); tA.lerp(NET_L, NET.k); }
+  if (RS.k > .001) { const c = RS.view; RS_L.set(c.lx, c.ly, c.lz); tC.set(c.cx, c.cy, c.cz).sub(RS_L).multiplyScalar(distK()).add(RS_L); tB.lerp(tC, RS.k); tA.lerp(RS_L, RS.k); }
+  if (CITY.k > .001) { const pk = distK(); tC.set(CITY.c.x + 10 * pk, 22 * pk, CITY.c.z + 27 * pk); tB.lerp(tC, CITY.k); tC.set(CITY.c.x, 1.2, CITY.c.z); tA.lerp(tC, CITY.k); }
   if (SIGN.k > .001) { const pk = portrait ? 1.35 : 1; tC.set(3.2 * pk, 7.4 * pk, 14.5 * pk); tB.lerp(tC, SIGN.k); tC.set(-.4, portrait ? 1.4 : 2.3, 0); tA.lerp(tC, SIGN.k); }
   const k = first || reduce ? 1 : 1 - Math.exp(-dt * 5);
   camPos.lerp(tB, k); lookPos.lerp(tA, k); first = false;
@@ -1812,6 +2087,25 @@ function update(dt, now) {
     c.rotation.y = f >= 1 ? truck.rotation.y : 0;
     c.scale.setScalar(Math.max(.001, clamp01(S.wh * 4 - 3) * (1 - S.restock)));
   });
+  if (RS.active && RS.cr) crates.forEach((c, kk) => {
+    const r = RS.cr[kk];
+    if (!r) { c.visible = false; return; }
+    const rk = RS.vals.restock; c.visible = rk < .99; if (!c.visible) return;
+    c.scale.setScalar(Math.max(.001, (r.st === 'dock' || r.st === 'drag' ? 1.2 : 1) * (1 - rk)));
+    if (r.st === 'bed' || r.st === 'fly') { tC.copy(BED[r.slot]); truck.localToWorld(tC); }
+    if (r.st === 'bed') { c.position.copy(tC); c.rotation.y = truck.rotation.y; }
+    else if (r.st === 'fly') { c.position.lerpVectors(r.from, tC, r.f); c.position.y += Math.sin(r.f * Math.PI) * .7; c.rotation.y = truck.rotation.y * r.f; }
+    else { c.position.copy(r.p); c.rotation.y = 0; if (r.st === 'drag') c.position.y += .15 + Math.sin(time * 9) * .03; }
+  });
+  if (RS.playing) { cartonMat.emissive.setHex(0xf4da07); cartonMat.emissiveIntensity = .28 + .22 * Math.sin(time * 6); }
+  else if (cartonMat.emissiveIntensity) { cartonMat.emissiveIntensity = 0; }
+  rsZone.visible = RS.hint > .01; if (rsZone.visible) rsZone.material.opacity = RS.hint * (.35 + .25 * Math.sin(time * 6));
+  cityRing.visible = cityBeam.visible = CITY.on > .01;
+  if (cityRing.visible) {
+    const pu = .5 + .5 * Math.sin(time * 4);
+    cityRing.position.set(CITY.c.x, 0, CITY.c.z); cityMat.opacity = CITY.on * (.55 + .45 * pu);
+    cityBeam.position.set(CITY.c.x, 17, CITY.c.z); cityBeam.material.uniforms.uOp.value = CITY.on * (.7 + .3 * pu);
+  }
   const pg = S.ping > .01 && S.ping < .99;
   pingOrb.visible = pg; pingTrail.forEach(m => { m.visible = pg; });
   if (pg) { pingCurve.getPoint(S.ping, pingOrb.position); pingTrail.forEach((m, i) => pingCurve.getPoint(Math.max(0, S.ping - (i + 1) * .02), m.position)); }
@@ -1950,6 +2244,7 @@ LOOK_REAL.push(...crowd.meshes, ...skyX.objects);
     const toast = document.createElement('div'); toast.className = 'fest-toast'; toast.setAttribute('role', 'status'); document.body.appendChild(toast);
     let tt = 0;
     const setF = (k, announce) => {
+      if (FESTS[k]) sound.prepFest();
       fest.set(k); const F = FESTS[k];
       items.forEach(it => it.setAttribute('aria-checked', String(it.dataset.f === (F ? k : 'off'))));
       btn.classList.toggle('on', !!F); btn.setAttribute('aria-label', `Festival night: ${F ? F.name : 'off'}`);

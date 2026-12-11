@@ -67,58 +67,97 @@ const FLAME_FS = /* glsl */`
     vec3 c = mix(vec3(1., .42, .08), vec3(1., .93, .6), smoothstep(.6, 0., r));
     gl_FragColor = vec4(c * 2.4 * vB, smoothstep(1., .2, r));
   }`;
-const FW_MAX = 12, FW_K = 6, FW_RISE = 1.25;
-/* burst types: 0 peony, 1 chrysanthemum, 2 gold willow, 3 ring, 4 glitter, 5 palm */
-const FW_VS = /* glsl */`
-  attribute vec3 aDir; attribute float aB, aR, aK;
+const FW_MAX = 12, FW_SEG = 4, FW_RISE = 1.25;
+/* Fireworks are drawn like a long-exposure photo: every spark is a thin glowing streak (a short line
+   that follows its own fall) with a bright head, and each burst leaves a slow cloud of smoke.
+   Burst types: 0 peony, 1 chrysanthemum, 2 gold willow, 3 ring, 4 glitter, 5 palm. */
+const FW_COMMON = /* glsl */`
+  attribute vec3 aDir; attribute float aB, aR, aS, aI;
   uniform vec4 uO[${FW_MAX}]; uniform vec3 uC[${FW_MAX}]; uniform vec3 uD[${FW_MAX}]; uniform float uT[${FW_MAX}];
   uniform float uTime, uScale;
   varying vec3 vCol; varying float vA;
-  vec3 fib(float i, float n) { float y = 1. - (i + .5) / n * 1.3; float r = sqrt(max(0., 1. - y * y)); float a = i * 2.39996; return vec3(cos(a) * r, y, sin(a) * r); }
-  void main() {
+  vec3 fib(float i, float n) { float y = 1. - (i + .5) / n * 1.25; float r = sqrt(max(0., 1. - y * y)); float a = i * 2.39996; return vec3(cos(a) * r, y, sin(a) * r); }
+  /* position of a spark te seconds after the burst: air drag slows it, gravity pulls it to a gentle terminal fall */
+  vec3 sparkAt(vec3 o, vec3 d, float s, float drag, float grav, float te) {
+    te = max(te, 0.);
+    vec3 p = o + d * s * (1. - exp(-drag * te)) / drag;
+    p.y -= grav / .8 * (te - (1. - exp(-.8 * te)) / .8);
+    return p;
+  }
+  void spark(out vec3 p, out float a, out vec3 col) {
     int b = int(aB); vec4 o = uO[b]; float type = uT[b];
-    float t = uTime - o.w, k = aK / ${FW_K}.;
-    vec3 p = o.xyz; float sz = 0.; vA = 0.; vCol = uC[b];
-    float spd = 10.5, drag = 1.9, grav = 1.3, life = 2.3, tdt = .045, szk = 1.;
-    if (type == 1.) { tdt = .08; life = 2.6; }
-    else if (type == 2.) { spd = 8.; drag = 1.2; grav = 3.2; life = 3.8; tdt = .12; szk = .85; }
-    else if (type == 3.) { spd = 12.; tdt = .05; }
-    else if (type == 4.) { tdt = .04; life = 2.4; }
-    else if (type == 5.) { spd = 13.; drag = 1.5; grav = 2.4; life = 2.9; tdt = .09; szk = 1.35; }
-    if (t > 0. && t < ${FW_RISE.toFixed(2)}) {
-      if (aR < .3) {                 /* the rocket: a bright head with a sparking tail */
-        float rt = max(0., t - k * .1), e = rt / ${FW_RISE.toFixed(2)}; e = 1. - (1. - e) * (1. - e);
-        p = vec3(o.x + sin(rt * 11. + o.w) * .12, mix(o.y - 28., o.y, e), o.z) + aDir * k * .45;
-        vA = (1. - k) * (k < .01 ? .9 : .5) * step(0., t - k * .1); vCol = vec3(1., .78, .45); sz = .3 * (1. - k * .6);
-      }
-    } else if (t >= ${FW_RISE.toFixed(2)}) {
-      float te = t - ${FW_RISE.toFixed(2)} - k * tdt;
-      if (te > 0. && te < life) {
-        vec3 d = aDir;
-        if (type == 3.) { vec3 n = normalize(vec3(sin(o.w * 3.1), 1.4, cos(o.w * 2.3))); d = normalize(d - n * dot(d, n)); }
-        if (type == 5.) { d = normalize(fib(floor(aR * 9.), 9.) + aDir * .06); }
-        float s = spd * ((type == 0. || type == 3.) ? (.95 + aR * .1) : (.6 + aR * .5));
-        p = o.xyz + d * s * (1. - exp(-drag * te)) / drag; p.y -= .5 * grav * te * te;
-        float lf = 1. - te / life;
-        vA = pow(lf, 1.1) * pow(1. - k, 1.6) * smoothstep(0., .07, te);   /* fade in: no white blob where every spark starts */
-        vec3 c = mix(uD[b], uC[b], smoothstep(.1, .7, te));
-        if (type == 2. || type == 5.) c = mix(vec3(1., .78, .4), vec3(1., .5, .15), smoothstep(0., life, te));
-        vCol = mix(c, vec3(1., .95, .85), smoothstep(.14, 0., te) * .6);
-        if (type == 4. && te > life * .4) { vCol = vec3(1., .93, .8); vA *= (k < 1. ? 1.3 : 0.) * step(.72, fract(sin(aR * 91.7 + floor(te * 20.) * 7.3) * 43758.5)); }
-        else if (te > life * .72) vA *= .6 + .4 * step(0., sin(te * 42. + aR * 70.));
-        sz = .34 * szk * (.55 + .45 * lf) * (1. - k * .55);
-      }
+    float t = uTime - o.w; p = o.xyz; a = 0.; col = uC[b];
+    if (t <= 0.) return;
+    if (t < ${FW_RISE.toFixed(2)}) {            /* the rocket: one spark per shell climbs with a short fiery tail */
+      if (aI > 0.) return;
+      float rt = max(0., t - aS * .22), e = rt / ${FW_RISE.toFixed(2)}; e = 1. - (1. - e) * (1. - e);
+      p = vec3(o.x + sin(rt * 9. + o.w) * .15, mix(o.y - 30., o.y, e), o.z);
+      a = (1. - aS) * .9; col = vec3(1., .72, .38);
+      return;
     }
-    vec4 mv = modelViewMatrix * vec4(p, 1.);
-    gl_Position = projectionMatrix * mv;
-    gl_PointSize = vA > 0. ? clamp(sz * uScale / -mv.z, 1., 16.) : 0.;
+    float spd = 11., drag = 1.6, grav = 1.6, life = 2.3, trail = .32;
+    if (type == 1.) { trail = .75; life = 2.6; }
+    else if (type == 2.) { spd = 9.; drag = 1.05; grav = 3.2; life = 4.2; trail = 1.5; }
+    else if (type == 3.) { spd = 12.5; trail = .28; }
+    else if (type == 4.) { trail = .22; life = 2.7; }
+    else if (type == 5.) { spd = 14.; drag = 1.25; grav = 2.6; life = 3.1; trail = 1.1; }
+    vec3 d = aDir;
+    if (type == 3.) { vec3 n = normalize(vec3(sin(o.w * 3.1), 1.6, cos(o.w * 2.3))); d = normalize(d - n * dot(d, n)); }
+    if (type == 5.) d = normalize(fib(mod(aI, 9.), 9.) + aDir * .07);
+    float sp = spd * ((type == 0. || type == 3.) ? (.93 + aR * .14) : (.55 + aR * .55));
+    float te = t - ${FW_RISE.toFixed(2)};
+    if (te > life) return;
+    float ts = max(0., te - trail * aS);
+    p = sparkAt(o.xyz, d, sp, drag, grav, ts);
+    float lf = 1. - te / life;
+    a = pow(lf, .9) * pow(1. - aS, 1.6) * smoothstep(0., .05, te);
+    col = mix(uD[b], uC[b], smoothstep(.05, .5, te));
+    if (type == 2. || type == 5.) col = mix(vec3(1., .82, .5), vec3(1., .48, .14), smoothstep(0., life * .8, te));
+    col = mix(col, vec3(1., .96, .9), smoothstep(.12, 0., te) * .7);
+    col *= mix(1., .55, aS);                               /* the tail of a streak burns cooler */
+    if (type == 4. && te > life * .45) { col = vec3(1., .94, .82); a *= step(.7, fract(sin(aR * 91.7 + floor(te * 22.) * 7.3) * 43758.5)) * 1.6; }
+    else if (te > life * .75) a *= .55 + .45 * step(0., sin(te * 40. + aR * 70.));
   }`;
-const FW_FS = /* glsl */`
+const FW_LINE_VS = FW_COMMON + /* glsl */`
+  void main() { vec3 p; float a; vec3 c; spark(p, a, c); vCol = c; vA = a; gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.); }`;
+const FW_LINE_FS = /* glsl */`
   varying vec3 vCol; varying float vA;
+  void main() { if (vA <= .003) discard; gl_FragColor = vec4(vCol * 1.7, vA); }`;
+const FW_HEAD_VS = FW_COMMON + /* glsl */`
   void main() {
-    vec2 p = gl_PointCoord * 2. - 1.; float r = dot(p, p); if (r > 1. || vA <= 0.) discard;
-    gl_FragColor = vec4(vCol * (1.05 + 1.5 * smoothstep(.3, 0., r)), vA * smoothstep(1., .2, r));
+    vec3 p; float a; vec3 c; spark(p, a, c); vCol = c; vA = a;
+    vec4 mv = modelViewMatrix * vec4(p, 1.); gl_Position = projectionMatrix * mv;
+    gl_PointSize = a > .003 ? clamp(.2 * uScale / -mv.z, 1.5, 7.) : 0.;
   }`;
+const FW_HEAD_FS = /* glsl */`
+  varying vec3 vCol; varying float vA;
+  void main() { vec2 q = gl_PointCoord * 2. - 1.; float r = dot(q, q); if (r > 1. || vA <= .003) discard; gl_FragColor = vec4(mix(vCol, vec3(1.), .35) * 2.2, vA * smoothstep(1., .1, r)); }`;
+/* smoke: soft puffs left behind by each shell, lit by its colour for a moment, drifting with the breeze */
+const FW_SMOKE_VS = /* glsl */`
+  attribute vec3 aDir; attribute float aB, aR;
+  uniform vec4 uO[${FW_MAX}]; uniform vec3 uC[${FW_MAX}]; uniform float uTime, uScale;
+  varying vec3 vCol; varying float vA; varying float vR;
+  void main() {
+    int b = int(aB); vec4 o = uO[b]; float te = uTime - o.w - ${FW_RISE.toFixed(2)};
+    vec3 p = o.xyz + aDir * (3. + aR * 4.) * (1. - exp(-1.4 * max(te, 0.))) + vec3(.35, .18, .1) * max(te, 0.);
+    float sz = (3.5 + aR * 3.) * (1. + max(te, 0.) * .18);
+    vA = te > 0. && te < 7. ? smoothstep(0., .35, te) * (1. - te / 7.) * .16 : 0.;
+    vCol = mix(vec3(.2, .22, .28), uC[b] * .8, exp(-te * 2.2));
+    vR = aR;
+    vec4 mv = modelViewMatrix * vec4(p, 1.); gl_Position = projectionMatrix * mv;
+    gl_PointSize = vA > 0. ? min(sz * uScale / -mv.z, 220.) : 0.;
+  }`;
+const FW_SMOKE_FS = /* glsl */`
+  varying vec3 vCol; varying float vA; varying float vR;
+  float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5); }
+  float n(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + 1.), f.x), f.y); }
+  void main() {
+    vec2 q = gl_PointCoord * 2. - 1.; float r = length(q); if (r > 1.) discard;
+    vec2 u = q * 2.2 + vR * 17.;
+    float m = n(u) * .6 + n(u * 2.1) * .3 + n(u * 4.3) * .1;
+    gl_FragColor = vec4(vCol, vA * smoothstep(1., .25, r) * (.45 + m));
+  }`;
+
 /* ground crackers: a flash and a spray of sparks per pop */
 const POP_MAX = 48, POP_S = 12;
 const POP_VS = /* glsl */`
@@ -128,7 +167,7 @@ const POP_VS = /* glsl */`
   void main() {
     vec4 o = uP[int(aI)]; float t = uTime - o.w; vec3 p = o.xyz; float sz = 0.; vA = 0.; vCol = vec3(1., .9, .65);
     if (t > 0. && t < .5) {
-      if (aR < .09) { vA = t < .06 ? 1. : max(0., .35 - t) ; sz = t < .06 ? 1.2 : .5; p.y += .15; }
+      if (aR < .09) { vA = t < .05 ? .9 : max(0., .25 - t); sz = t < .05 ? .45 : .22; p.y += .12; }
       else {
         vec3 d = normalize(aDir + vec3(0., 1., 0.));
         p += d * t * (2. + aR * 3.5); p.y = max(.03, p.y - 5. * t * t);
@@ -137,7 +176,7 @@ const POP_VS = /* glsl */`
     }
     vec4 mv = modelViewMatrix * vec4(p, 1.);
     gl_Position = projectionMatrix * mv;
-    gl_PointSize = vA > 0. ? clamp(sz * uScale / -mv.z, 1., 44.) : 0.;
+    gl_PointSize = vA > 0. ? clamp(sz * uScale / -mv.z, 1., 16.) : 0.;
   }`;
 const POP_FS = /* glsl */`
   varying vec3 vCol; varying float vA;
@@ -336,24 +375,33 @@ export function buildFestival(scene, { outlet, shops, lowPower = false, reduce =
     if (cur) refresh();
   }
 
-  /* fireworks: GPU bursts with trails, launched into the top of whatever the camera sees */
-  const P = lowPower ? 50 : 90, N = FW_MAX * P * FW_K;
-  const dir = new Float32Array(N * 3), bi = new Float32Array(N), rr = new Float32Array(N), kk = new Float32Array(N);
-  for (let b = 0, i = 0; b < FW_MAX; b++) for (let j = 0; j < P; j++) {
-    const u = Math.random() * 2 - 1, a = Math.random() * Math.PI * 2, s = Math.sqrt(1 - u * u), r = Math.random();
-    for (let k = 0; k < FW_K; k++, i++) { dir.set([Math.cos(a) * s, u, Math.sin(a) * s], i * 3); bi[i] = b; rr[i] = r; kk[i] = k; }
+  /* fireworks: GPU sparks drawn as glowing streaks with bright heads, plus smoke; launched into the top of whatever the camera sees */
+  const P = lowPower ? 80 : 160, NS = FW_MAX * P;
+  const sDir = new Float32Array(NS * 3), sB = new Float32Array(NS), sR = new Float32Array(NS), sI = new Float32Array(NS);
+  for (let b = 0, i = 0; b < FW_MAX; b++) for (let j = 0; j < P; j++, i++) {
+    const u = Math.random() * 2 - 1, a = Math.random() * Math.PI * 2, r = Math.sqrt(1 - u * u);
+    sDir.set([Math.cos(a) * r, u, Math.sin(a) * r], i * 3); sB[i] = b; sR[i] = Math.random(); sI[i] = j;
   }
-  const fg = new THREE.BufferGeometry();
-  fg.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(N * 3), 3));
-  fg.setAttribute('aDir', new THREE.BufferAttribute(dir, 3)); fg.setAttribute('aB', new THREE.BufferAttribute(bi, 1));
-  fg.setAttribute('aR', new THREE.BufferAttribute(rr, 1)); fg.setAttribute('aK', new THREE.BufferAttribute(kk, 1));
   const FU = {
     uTime: U.uTime, uScale: U.uScale,
     uO: { value: Array.from({ length: FW_MAX }, () => new THREE.Vector4(0, 0, 0, -99)) },
     uC: { value: Array.from({ length: FW_MAX }, () => new THREE.Color()) }, uD: { value: Array.from({ length: FW_MAX }, () => new THREE.Color()) },
     uT: { value: new Array(FW_MAX).fill(0) },
   };
-  const fw = new THREE.Points(fg, pointMat(FW_VS, FW_FS, FU)); fw.frustumCulled = false; scene.add(fw); fw.visible = false;
+  // streaks: FW_SEG line segments per spark, from the head (aS 0) back along its path (aS 1)
+  const NV = NS * FW_SEG * 2, lDir = new Float32Array(NV * 3), lB = new Float32Array(NV), lR = new Float32Array(NV), lI = new Float32Array(NV), lS = new Float32Array(NV);
+  for (let i = 0, v = 0; i < NS; i++) for (let k = 0; k < FW_SEG; k++) for (const e of [k, k + 1]) {
+    lDir.set(sDir.subarray(i * 3, i * 3 + 3), v * 3); lB[v] = sB[i]; lR[v] = sR[i]; lI[v] = sI[i]; lS[v] = e / FW_SEG; v++;
+  }
+  const geo = (n, attrs) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(n * 3), 3)); for (const k in attrs) g.setAttribute(k, new THREE.BufferAttribute(attrs[k], k === 'aDir' ? 3 : 1)); return g; };
+  const fw = new THREE.Group(); scene.add(fw); fw.visible = false;
+  const lines = new THREE.LineSegments(geo(NV, { aDir: lDir, aB: lB, aR: lR, aI: lI, aS: lS }), pointMat(FW_LINE_VS, FW_LINE_FS, FU));
+  const heads = new THREE.Points(geo(NS, { aDir: sDir, aB: sB, aR: sR, aI: sI, aS: new Float32Array(NS) }), pointMat(FW_HEAD_VS, FW_HEAD_FS, FU));
+  const SM = lowPower ? 6 : 10, NSM = FW_MAX * SM, mDir = new Float32Array(NSM * 3), mB = new Float32Array(NSM), mR = new Float32Array(NSM);
+  for (let i = 0; i < NSM; i++) { const u = Math.random() * 2 - 1, a = Math.random() * Math.PI * 2, r = Math.sqrt(1 - u * u); mDir.set([Math.cos(a) * r, u * .7, Math.sin(a) * r], i * 3); mB[i] = Math.floor(i / SM); mR[i] = Math.random(); }
+  const smoke = new THREE.Points(geo(NSM, { aDir: mDir, aB: mB, aR: mR }), new THREE.ShaderMaterial({ uniforms: FU, vertexShader: FW_SMOKE_VS, fragmentShader: FW_SMOKE_FS, transparent: true, depthWrite: false }));
+  smoke.renderOrder = 1; lines.renderOrder = heads.renderOrder = 2;
+  for (const o of [lines, heads, smoke]) { o.frustumCulled = false; fw.add(o); }
   /* ground crackers */
   const PN = POP_MAX * POP_S, pd = new Float32Array(PN * 3), pr = new Float32Array(PN), pi = new Float32Array(PN);
   for (let i = 0; i < PN; i++) { const a = Math.random() * Math.PI * 2, u = Math.random(); pd.set([Math.cos(a) * (1 - u), u * .6, Math.sin(a) * (1 - u)], i * 3); pr[i] = Math.random(); pi[i] = Math.floor(i / POP_S); }
@@ -364,7 +412,7 @@ export function buildFestival(scene, { outlet, shops, lowPower = false, reduce =
   const pops = new THREE.Points(pg, pointMat(POP_VS, POP_FS, PU)); pops.frustumCulled = false; scene.add(pops); pops.visible = false;
   let slot = 0, pslot = 0, nextFw = 0, nextPattas = 0;
   const booms = [], fwd = V(), gp = V();
-  const TYPES = { onam: [0, 2, 2, 5, 1], diwali: [4, 2, 1, 0, 4, 5, 3], christmas: [0, 3, 1, 4], newyear: [0, 1, 3, 4, 5, 2, 3, 0] };
+  const TYPES = { onam: [0, 2, 2, 5, 1], diwali: [4, 2, 1, 0, 4, 5, 1], christmas: [0, 1, 1, 4], newyear: [0, 1, 1, 4, 5, 2, 0] };   // type 3 (ring) reads as a neon hoop, so it is left out
   const pick = a => a[Math.floor(Math.random() * a.length)];
   function launch(time, camera, delay = 0) {
     let o = null, dist = 0;
@@ -379,10 +427,11 @@ export function buildFestival(scene, { outlet, shops, lowPower = false, reduce =
     if (!o) return;
     const cols = FESTS[cur].fwCols, c = pick(cols), type = pick(TYPES[cur]);
     FU.uC.value[slot].setHex(c); FU.uD.value[slot].setHex(Math.random() < .5 ? 0xfff2d0 : pick(cols)); FU.uT.value[slot] = type;
-    booms.push({ at: time + delay + FW_RISE, dist, type, col: c });
+    const rocket = Math.random() < .4;          // some shells are heard from the launch: whoosh, whistle, bang
+    booms.push({ at: time + delay + FW_RISE, dist, type, col: c, rocket });
     booms.sort((a, b) => a.at - b.at);
     slot = (slot + 1) % FW_MAX;
-    if (Math.random() < .6) setTimeout(() => onLaunch && onLaunch(dist), delay * 1000);
+    if (rocket) setTimeout(() => onLaunch && onLaunch(dist, FW_RISE), delay * 1000);
   }
   /* a string of ground crackers, laid on the ground somewhere in view; the same timings drive the sound */
   function pattas(time, camera) {
@@ -397,15 +446,19 @@ export function buildFestival(scene, { outlet, shops, lowPower = false, reduce =
     }
     if (!ok) return;
     const ang = Math.random() * Math.PI, ax = Math.cos(ang), az = Math.sin(ang);
-    const n = 16 + Math.floor(Math.random() * 20), offs = [], bigs = [];
-    let tt = .05;
-    for (let i = 0; i < n; i++) {
-      const big = Math.random() < .12, f = i / n * 2.6;
-      PU.uP.value[pslot].set(gp.x + ax * f + (Math.random() - .5) * .3, .05, gp.z + az * f + (Math.random() - .5) * .3, time + tt);
-      pslot = (pslot + 1) % POP_MAX; offs.push(tt); bigs.push(big);
-      tt += Math.random() < .2 ? .02 : .035 + Math.random() * .07;
+    // with sound on, the recording decides when each cracker pops; otherwise make up a string
+    let plan = onPattas ? onPattas(camera.position.distanceTo(gp)) : null;
+    if (!plan) {
+      plan = { offs: [], bigs: [] }; let tt = .05;
+      const n = 16 + Math.floor(Math.random() * 20);
+      for (let i = 0; i < n; i++) { plan.offs.push(tt); plan.bigs.push(Math.random() < .12); tt += Math.random() < .2 ? .02 : .035 + Math.random() * .07; }
     }
-    onPattas && onPattas(offs, bigs, camera.position.distanceTo(gp));
+    const n = plan.offs.length;
+    plan.offs.forEach((tt, i) => {
+      const f = i / n * 2.6;
+      PU.uP.value[pslot].set(gp.x + ax * f + (Math.random() - .5) * .3, .05, gp.z + az * f + (Math.random() - .5) * .3, time + tt);
+      pslot = (pslot + 1) % POP_MAX;
+    });
   }
 
   let cur = null;

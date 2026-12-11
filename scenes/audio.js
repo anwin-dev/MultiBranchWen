@@ -82,6 +82,7 @@ export function createSound({ button }) {
     const rb = ctx.createBiquadFilter(); rb.type = 'bandpass'; rb.frequency.value = 420; rb.Q.value = .5;
     rp.connect(rb).connect(rainLow); rp.start();
 
+    if (fwWanted) loadFw();
     document.addEventListener('visibilitychange', () => {
       if (!ctx) return;
       if (document.hidden) ctx.suspend(); else if (on) ctx.resume();
@@ -148,6 +149,44 @@ export function createSound({ button }) {
     const ng = ctx.createGain(); ng.gain.setValueAtTime(gain * 1.2, t); ng.gain.exponentialRampToValueAtTime(.0001, t + 1.1);
     s.connect(f).connect(ng).connect(pan(pv)); s.start(t, Math.random()); s.stop(t + 1.15);
   }
+  /* recorded firework clips, analysed once so each can start right on its bang */
+  const FW_CLIPS = { burst: ['burst-1', 'burst-2', 'burst-3'], rocket: ['rocket-1', 'rocket-2'], crackers: ['crackers-2', 'crackers-1'] };
+  const fwBufs = { burst: [], rocket: [], crackers: [] };
+  let fwWanted = false, fwLoading = false;
+  function analyseFw(b) {
+    const d = b.getChannelData(0), win = Math.floor(b.sampleRate * .01), env = [];
+    for (let i = 0; i < d.length; i += win) { let m = 0; for (let j = i; j < i + win && j < d.length; j++) m = Math.max(m, Math.abs(d[j])); env.push(m); }
+    const peakV = Math.max(...env), pk = env.indexOf(peakV);
+    const onset = env.findIndex(v => v > peakV * .08) / 100;
+    const end = (env.length - [...env].reverse().findIndex(v => v > peakV * .02)) / 100 + .1;
+    const pops = [];
+    for (let i = 3; i < env.length; i++) {
+      const lo = Math.min(env[i - 1], env[i - 2], env[i - 3]);
+      if (env[i] > peakV * .12 && env[i] > lo * 2.2 && (!pops.length || i / 100 - pops[pops.length - 1][0] > .03)) pops.push([i / 100, env[i] / peakV]);
+    }
+    return { b, onset, peak: pk / 100, end: Math.min(b.duration, end), pops };
+  }
+  function loadFw() {
+    if (fwLoading || !ctx) return; fwLoading = true;
+    for (const k in FW_CLIPS) for (const n of FW_CLIPS[k]) fetchBuf('/audio/fx/fw/' + n + '.mp3').then(b => { if (b) fwBufs[k].push(analyseFw(b)); });
+  }
+  const pickFw = k => { const a = fwBufs[k]; return a.length ? a[Math.floor(Math.random() * a.length)] : null; };
+  function playFw(it, t, from, dur, gain, pv = 0) {
+    const s = ctx.createBufferSource(); s.buffer = it.b;
+    const g = ctx.createGain(); g.gain.setValueAtTime(gain, t); g.gain.setValueAtTime(gain, t + Math.max(0, dur - .3)); g.gain.linearRampToValueAtTime(0, t + dur);
+    let out = g; if (ctx.createStereoPanner) { const p = ctx.createStereoPanner(); p.pan.value = pv; g.connect(p); out = p; }
+    s.connect(g); out.connect(sfx); s.start(t, from); s.stop(t + dur + .05);
+  }
+  // a cracker string: plays a recording and returns its pop times, so the sparks on screen can follow the sound
+  function pattas(dist = 30) {
+    if (!on || !ctx || ctx.state !== 'running') return null;
+    const it = pickFw('crackers');
+    if (!it || it.pops.length < 3) return null;
+    const from = Math.max(0, it.onset - .01), t = ctx.currentTime + .05;
+    playFw(it, t, from, it.end - from, Math.min(1, fall(dist) * 1.5), Math.random() * 1.2 - .6);
+    const pops = it.pops.filter(([pt]) => pt >= from).slice(0, 46);
+    return { offs: pops.map(([pt]) => pt - from + .05), bigs: pops.map(([, v]) => v > .85) };
+  }
   function bell(f, t0, gain = .18) {             // small struck bell: a few inharmonic partials
     [[1, 1], [2.76, .5], [5.4, .25], [8.93, .12]].forEach(([m, a]) => tone(f * m, t0, 1.6 / Math.sqrt(m), { gain: gain * a, attack: .002 }));
   }
@@ -165,8 +204,8 @@ export function createSound({ button }) {
     whoosh: () => { const t = ctx.currentTime; noise(t, .55, { freq: 300, sweep: 2400, q: 1.2, gain: .09 }); },
     beep: () => { const t = ctx.currentTime; tone(2350, t, .09, { type: 'square', gain: .05 }); },
     // festival pattas: see the "fireworks" section below for the voices
-    whistle: (dist = 80) => { fwInit(); const t = ctx.currentTime, f = 900 + Math.random() * 500, g = .07 * fall(dist); const o = ctx.createOscillator(), og = ctx.createGain(), lfo = ctx.createOscillator(), lg = ctx.createGain(); o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(f * 2.6, t + 1.15); lfo.frequency.value = 23; lg.gain.value = f * .02; lfo.connect(lg).connect(o.frequency); og.gain.setValueAtTime(0, t); og.gain.linearRampToValueAtTime(g, t + .15); og.gain.setValueAtTime(g, t + .95); og.gain.exponentialRampToValueAtTime(.0001, t + 1.2); o.connect(og).connect(pan(Math.random() * 1.2 - .6)); o.start(t); lfo.start(t); o.stop(t + 1.25); lfo.stop(t + 1.25); hit(t, 1.1, { type: 'bandpass', freq: 3000, q: 3, gain: g * .5 }); },
-    firework: (dist = 80, type = 0) => {
+    whistleSynth: (dist = 80) => { fwInit(); const t = ctx.currentTime, f = 900 + Math.random() * 500, g = .07 * fall(dist); const o = ctx.createOscillator(), og = ctx.createGain(), lfo = ctx.createOscillator(), lg = ctx.createGain(); o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(f * 2.6, t + 1.15); lfo.frequency.value = 23; lg.gain.value = f * .02; lfo.connect(lg).connect(o.frequency); og.gain.setValueAtTime(0, t); og.gain.linearRampToValueAtTime(g, t + .15); og.gain.setValueAtTime(g, t + .95); og.gain.exponentialRampToValueAtTime(.0001, t + 1.2); o.connect(og).connect(pan(Math.random() * 1.2 - .6)); o.start(t); lfo.start(t); o.stop(t + 1.25); lfo.stop(t + 1.25); hit(t, 1.1, { type: 'bandpass', freq: 3000, q: 3, gain: g * .5 }); },
+    fireworkSynth: (dist = 80, type = 0) => {
       fwInit();
       const t = ctx.currentTime + Math.min(.45, dist / 343), k = fall(dist), p = Math.random() * 1.4 - .7;
       hit(t, .018, { type: 'highpass', freq: 400, gain: 1.1 * k, pan: p });                          // the crack
@@ -178,8 +217,20 @@ export function createSound({ button }) {
         hit(tt, .004 + Math.random() * .006, { type: 'highpass', freq: 2500 + Math.random() * 4500, gain: (.12 + Math.random() * .2) * k, pan: p + (Math.random() - .5) * .6 });
       }
     },
+    // recorded fireworks (public/audio/fx/fw): a rocket clip is started so its bang lands as the shell bursts
+    whistle: (dist = 80, rise = 1.25) => {
+      const it = pickFw('rocket'); if (!it) return FX.whistleSynth(dist);
+      const t = ctx.currentTime, from = Math.max(0, it.peak - rise);
+      playFw(it, t, from, it.end - from, .95 * fall(dist), Math.random() * 1.2 - .6);
+    },
+    firework: (dist = 80, type = 0, rocket = false) => {
+      if (rocket && fwBufs.rocket.length) return;             // its rocket clip already carries the bang
+      const it = pickFw('burst'); if (!it) return FX.fireworkSynth(dist, type);
+      const t = ctx.currentTime + Math.min(.4, dist / 343), from = Math.max(0, it.onset - .015);
+      playFw(it, t, from, it.end - from, 1.05 * fall(dist), Math.random() * 1.4 - .7);
+    },
     // a string of ground crackers (maala padakkam): sharp pops timed with the sparks on screen
-    pattas: (offs = [], bigs = [], dist = 30) => {
+    pattasSynth: (offs = [], bigs = [], dist = 30) => {
       fwInit();
       const t0 = ctx.currentTime + Math.min(.25, dist / 343), k = Math.min(1, fall(dist) * 1.4), p = Math.random() * 1.2 - .6;
       offs.forEach((o, i) => {
@@ -419,5 +470,7 @@ export function createSound({ button }) {
   function hush() { if (ctx && voSrc) stopVo(.25); }
 
   const cue = (name, ...a) => { if (on && FX[name]) q(name, ...a); };
-  return { update, setChapter, enable, disable, hush, thunder, cue, get on() { return on; } };
+  // a festival is on: fetch the firework recordings now (or as soon as sound starts)
+  function prepFest() { fwWanted = true; if (ctx) loadFw(); }
+  return { update, setChapter, enable, disable, hush, thunder, cue, pattas, prepFest, get on() { return on; } };
 }
