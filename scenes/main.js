@@ -7,6 +7,7 @@ import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import Lenis from 'lenis';
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
@@ -14,8 +15,8 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import {
   RBx, poolTex, asphaltTex, cartonTex, corrugatedTex, hazardTex, tileTex, keyboardTex, storeTex, awningTex, signTex, facadeTextures,
-  makeTruck, buildTraffic, placeInstances, makeScooter, makeSedan, vehicleMats, makePerson, animatePerson, buildStreetLights, buildTrees, makeForklift,
-  nightEnvScene, wetRoughnessTex, buildStreaks, buildSkyExtras, buildCrowd,
+  makeTruck, buildTraffic, placeInstances, makeScooter, makeSedan, vehicleMats, makePerson, animatePerson, makePersonClassic, animatePersonClassic, buildStreetLights, buildTrees, makeForklift,
+  nightEnvScene, wetRoughnessTex, buildStreaks, buildSkyExtras, buildCrowd, pavingTex, groundTex, packTex, PACKS,
 } from './models.js';
 import { createSound } from './audio.js';
 
@@ -65,6 +66,12 @@ function tex(c) { const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRG
 function rr(x, a, b, w, h, r) { x.beginPath(); x.roundRect(a, b, w, h, r); }
 const RB = (w, h, d, r = 0.06) => new RoundedBoxGeometry(w, h, d, 3, r);
 const clay = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.82, metalness: 0, ...o });
+/* Two looks: 'real' (default) and 'classic' (the original stylised city), switched from the header.
+   lookMat(material, classicValues) remembers the classic values; the material's current values are the real ones. */
+const LOOKS = [], LOOKC = [], LOOK_REAL = [], LOOK_CLASSIC = [];
+function lookMat(m, classic) { const real = {}; for (const k in classic) { const v = m[k]; real[k] = v && v.isColor ? v.getHex() : v; } LOOKS.push({ m, real, classic }); return m; }
+function LC(color, classicHex) { LOOKC.push([color, color.getHex(), classicHex]); return color; }
+let HEMI_K = 1.0;
 const glow = (hex, k = 2.2) => new THREE.MeshBasicMaterial({ color: new THREE.Color(hex).multiplyScalar(k), toneMapped: false });
 function part(parent, geo, mat, x, y, z, shadow = true) { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = shadow; m.receiveShadow = true; parent.add(m); return m; }
 const inr = n => '₹' + Math.round(n).toLocaleString('en-IN');
@@ -82,7 +89,7 @@ const has3D = !!renderer;
 let W = innerWidth, H = innerHeight, portrait = W / H < 0.9;
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(40, W / H, 0.1, 1200);
-let composer = null, bloom = null;
+let composer = null, bloom = null, ENV_REAL = null, ENV_CLASSIC = null;
 if (has3D) {
   renderer.setPixelRatio(Math.min(devicePixelRatio, lowPower ? 1.5 : 2));
   renderer.setSize(W, H);
@@ -93,7 +100,9 @@ if (has3D) {
   renderer.shadowMap.autoUpdate = false;   // redrawn every other frame in frame(): halves the shadow cost
   renderer.localClippingEnabled = true;
   const pmrem = new THREE.PMREMGenerator(renderer);
-  scene.environment = pmrem.fromScene(nightEnvScene(), 0.02).texture;   // cars, glass and wet roads reflect a night city
+  ENV_REAL = pmrem.fromScene(nightEnvScene(), 0.02).texture;   // cars, glass and wet roads reflect a night city
+  ENV_CLASSIC = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  scene.environment = ENV_REAL;
   scene.environmentIntensity = 0.5;
   if (!lowPower) {
     composer = new EffectComposer(renderer);
@@ -103,12 +112,12 @@ if (has3D) {
     composer.addPass(new OutputPass());
   }
 }
-const FOG_NIGHT = new THREE.Color(0x141063), FOG_DUSK = new THREE.Color(0x6a3d7e);
+const FOG_NIGHT = LC(new THREE.Color(0x141b30), 0x141063), FOG_DUSK = new THREE.Color(0x6a3d7e);
 scene.fog = new THREE.Fog(FOG_NIGHT.clone(), 75, 230);
 
 /* sky dome */
-const skyU = { top: { value: new THREE.Color(0x04031a) }, mid: { value: FOG_NIGHT.clone() }, bot: { value: new THREE.Color(0x0b0930) } };
-const SKY_N = { top: new THREE.Color(0x04031a), mid: FOG_NIGHT.clone() }, SKY_D = { top: new THREE.Color(0x231a6b), mid: new THREE.Color(0xe07a6a) };
+const skyU = { top: { value: new THREE.Color(0x03050c) }, mid: { value: FOG_NIGHT.clone() }, bot: { value: LC(new THREE.Color(0x0a0d16), 0x0b0930) } };
+const SKY_N = { top: LC(new THREE.Color(0x03050c), 0x04031a), mid: FOG_NIGHT.clone() }, SKY_D = { top: new THREE.Color(0x231a6b), mid: new THREE.Color(0xe07a6a) };
 const sky = new THREE.Mesh(new THREE.SphereGeometry(600, 32, 16), new THREE.ShaderMaterial({
   side: THREE.BackSide, depthWrite: false, fog: false, uniforms: skyU,
   vertexShader: 'varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }',
@@ -126,16 +135,16 @@ let stars;
 const skyX = buildSkyExtras(sky);
 
 /* lights */
-const hemi = new THREE.HemisphereLight(0x6f86ff, 0x120c3a, 1.15); scene.add(hemi);
-const HEMI_N = new THREE.Color(0x6f86ff), HEMI_D = new THREE.Color(0xffa48a);
-const moon = new THREE.DirectionalLight(0xb8c6ff, 1.5);
+const hemi = lookMat(new THREE.HemisphereLight(0xa6b4d2, 0x1c1b1f, 1.0), { groundColor: 0x120c3a }); scene.add(hemi);
+const HEMI_N = LC(new THREE.Color(0xa6b4d2), 0x6f86ff), HEMI_D = new THREE.Color(0xffa48a);
+const moon = new THREE.DirectionalLight(0xc6cfe6, 1.5);
 moon.position.set(-34, 56, 30); moon.target.position.set(-4, 0, -6);
 moon.castShadow = !lowPower;
 moon.shadow.mapSize.set(2048, 2048);
 Object.assign(moon.shadow.camera, { left: -60, right: 60, top: 60, bottom: -60, near: 1, far: 160 });
 moon.shadow.bias = -0.0004; moon.shadow.normalBias = 0.04;
 scene.add(moon, moon.target);
-const MOON_N = new THREE.Color(0xb8c6ff), MOON_D = new THREE.Color(0xffb48c);
+const MOON_N = LC(new THREE.Color(0xc6cfe6), 0xb8c6ff), MOON_D = new THREE.Color(0xffb48c);
 
 /* ------------------------------------------------------------------ */
 /* Textures                                                            */
@@ -418,7 +427,7 @@ drawLaptop(0, 0, 1); drawOwnerPhone(0, 0, false);
 /* ------------------------------------------------------------------ */
 /* Ground, roads, city                                                 */
 /* ------------------------------------------------------------------ */
-const ground = new THREE.Mesh(new THREE.PlaneGeometry(520, 520), clay(0x10154a, { roughness: .95 }));
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(520, 520), lookMat(clay(0x8a8a86, { roughness: .95, map: (() => { const t = groundTex(); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(40, 40); return t; })() }), { color: 0x10154a, map: null }));
 ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
 
 const ROADS = [[-90, 9, 90, 9], [-90, -11, 90, -11], [-90, -33, 90, -33], [-16, -90, -16, 40], [16, -90, 16, 40], [-48, -90, -48, 40], [48, -90, 48, 40], [16, -1, 23, -1]];
@@ -469,9 +478,10 @@ function spans(a, b, gs, pad) {
   roads.material.map.wrapS = roads.material.map.wrapT = THREE.RepeatWrapping; roads.receiveShadow = true; scene.add(roads);
   // after-rain asphalt: shiny puddles reflect the city
   const wet = wetRoughnessTex(); wet.wrapS = wet.wrapT = THREE.RepeatWrapping; wet.repeat.set(.35, .35);
-  Object.assign(roads.material, { roughnessMap: wet, roughness: 1, metalness: .2, color: new THREE.Color(0x454c70) });
-  scene.add(new THREE.Mesh(mergeGeometries(marks), new THREE.MeshStandardMaterial({ color: 0xc9cfe0, roughness: .5, emissive: 0x2a3050 })));
-  const kerb = new THREE.Mesh(mergeGeometries(curbs), clay(0x6c7294, { roughness: .9 })); kerb.receiveShadow = true; scene.add(kerb);
+  Object.assign(roads.material, { roughnessMap: wet, roughness: 1, metalness: .2, color: new THREE.Color(0x4d4f55) });
+  lookMat(roads.material, { color: 0x4a5072, roughness: .55, metalness: .15, roughnessMap: null });
+  scene.add(new THREE.Mesh(mergeGeometries(marks), lookMat(new THREE.MeshStandardMaterial({ color: 0xdcdcd4, roughness: .5, emissive: 0x1c1c1a }), { color: 0xc9cfe0, emissive: 0x2a3050 })));
+  const kerb = new THREE.Mesh(mergeGeometries(curbs), lookMat(clay(0x8a8b8e, { roughness: .9 }), { color: 0x6c7294 })); kerb.receiveShadow = true; scene.add(kerb);
 }
 const MAIN_ROADS = ROADS.slice(0, 7);
 
@@ -483,7 +493,7 @@ const nearRoad = (x, z, m) => ROADS.some(([x1, z1, x2, z2]) => z1 === z2
   ? Math.abs(z - z1) < m && x >= Math.min(x1, x2) - m && x <= Math.max(x1, x2) + m
   : Math.abs(x - x1) < m && z >= Math.min(z1, z2) - m && z <= Math.max(z1, z2) + m);
 const FAC = facadeTextures(4);
-const bMat = new THREE.MeshStandardMaterial({ color: 0x5d6694, vertexColors: true, map: FAC.map, roughness: .82, emissive: 0xffffff, emissiveMap: FAC.em, emissiveIntensity: 1.5 });
+const bMat = new THREE.MeshStandardMaterial({ color: 0x8f9196, vertexColors: true, map: FAC.map, roughness: .82, emissive: 0xffffff, emissiveMap: FAC.em, emissiveIntensity: 1.5 }); lookMat(bMat, { color: 0x5d6694 });
 let filler;
 {
   const geos = [], tanks = [];
@@ -517,7 +527,8 @@ let filler;
 }
 /* block pads */
 for (const [x1, z1, x2, z2] of [[-13.5, -7.5, 13.5, 7.5], [-44, -7.5, -18, 7.5], [-13.5, -30, 13.5, -14], [-44, -30, -18, -14], [19, -9, 41, 7], [20, -30, 39, -14]]) {
-  const p = new THREE.Mesh(new THREE.PlaneGeometry(x2 - x1, z2 - z1), clay(0x1a2163, { roughness: .9 }));
+  const pv = pavingTex(); pv.wrapS = pv.wrapT = THREE.RepeatWrapping; pv.repeat.set((x2 - x1) / 6, (z2 - z1) / 6);
+  const p = new THREE.Mesh(new THREE.PlaneGeometry(x2 - x1, z2 - z1), lookMat(clay(0x9a9a96, { roughness: .9, map: pv }), { color: 0x1a2163, map: null }));
   p.rotation.x = -Math.PI / 2; p.position.set((x1 + x2) / 2, .025, (z1 + z2) / 2); p.receiveShadow = true; scene.add(p);
 }
 /* trees */
@@ -541,7 +552,7 @@ const traffic = buildTraffic(scene, MAIN_ROADS, rnd, {
 const crowd = buildCrowd(scene, [
   [-30, 9, 30, 9, 1.95], [-30, 9, 30, 9, 1.95], [-30, -11, 30, -11, 1.95], [-30, -11, 30, -11, 1.95],
   [-16, -30, -16, 8, 1.95], [16, -30, 16, 8, 1.95], [-46, -33, 46, -33, 1.95], [-48, -30, -48, 8, 1.95], [48, -30, 48, 8, 1.95],
-], rnd, lowPower ? 10 : 22);
+], rnd, lowPower ? 10 : 18);
 
 /* ribbon outline (draw-on line on the ground) */
 function roundRectPts(x1, z1, x2, z2, r, n = 260) {
@@ -565,7 +576,10 @@ function ribbon(pts, w, y, mat) {
 /* Shops                                                               */
 /* ------------------------------------------------------------------ */
 const PEOPLE = [];
-function person(shirt, o = {}) { const p = makePerson({ shirt, ...o }); PEOPLE.push(p); return p; }
+function person(shirt, o = {}) {
+  const w = new THREE.Group(), real = makePerson({ shirt, ...o }), cls = makePersonClassic({ shirt, ...o });
+  w.add(real, cls); PEOPLE.push([real, cls]); LOOK_REAL.push(real); LOOK_CLASSIC.push(cls); return w;
+}
 const SHOP_LOOK = {
   grocery: { name: 'SUPERMARKET', wall: 0xf1e4c6, kind: 'shelves' },
   pharmacy: { name: 'PHARMACY', wall: 0xe7f1ea, kind: 'shelves' },
@@ -580,7 +594,7 @@ function makeShop(type, w = 5, d = 4, h = 2.3) {
   const tx = shopTexCache[type] ||= { store: storeTex(type.length * 7, T.col, L.kind), sign: signTex(L.name, T.col), awn: awningTex(T.col) };
   const wallMat = clay(new THREE.Color(L.wall).multiplyScalar(.62), { roughness: .9 });
   const trim = clay(0x2a2e3a, { roughness: .5, metalness: .4 });
-  part(g, RB(w + .6, .16, d + 1.1, .04), clay(0x737891, { roughness: .95 }), 0, .08, .3);                    // plinth + front walkway
+  part(g, RB(w + .6, .16, d + 1.1, .04), lookMat(clay(0x8c8c8a, { roughness: .95 }), { color: 0x737891 }), 0, .08, .3);                    // plinth + front walkway
   part(g, RB(w, h, d, .05), wallMat, 0, .16 + h / 2, 0);
   for (const [pw, pd, px, pz] of [[w, .08, 0, d / 2 - .04], [w, .08, 0, -d / 2 + .04], [.08, d, w / 2 - .04, 0], [.08, d, -w / 2 + .04, 0]]) part(g, new THREE.BoxGeometry(pw, .2, pd), wallMat, px, .26 + h, pz);
   part(g, new THREE.BoxGeometry(w + .02, .14, d + .02), clay(new THREE.Color(L.wall).multiplyScalar(.45)), 0, .23, 0);   // skirting
@@ -609,17 +623,17 @@ function makeShop(type, w = 5, d = 4, h = 2.3) {
 
 /* ---------- the hero outlet (Branch 1, the supermarket) ---------- */
 const outlet = new THREE.Group(); scene.add(outlet);
-const M = { floor: clay(0x9aa3c9, { roughness: .35, map: tileTex() }), wall: clay(0x7d86b4), desk: clay(0xd2d7e8, { roughness: .4 }), dark: clay(0x161a2a, { roughness: .4, metalness: .3 }) };
+const M = { floor: lookMat(clay(0xe2e0da, { roughness: .3, map: tileTex() }), { color: 0x9aa3c9, roughness: .35 }), wall: lookMat(clay(0xe6e0d4, { roughness: .9 }), { color: 0x7d86b4, roughness: .82 }), desk: lookMat(clay(0xdedcd6, { roughness: .55 }), { color: 0xd2d7e8, roughness: .4 }), dark: clay(0x161a2a, { roughness: .4, metalness: .3 }) };
 part(outlet, RB(7.4, .2, 5.4, .06), M.floor, 0, .1, 0);
 part(outlet, new THREE.BoxGeometry(7.4, 2.6, .16), M.wall, 0, 1.5, -2.62);
 part(outlet, new THREE.BoxGeometry(.16, 2.6, 5.4), M.wall, -3.62, 1.5, 0);
 part(outlet, new THREE.BoxGeometry(.16, 2.6, 5.4), M.wall, 3.62, 1.5, 0);
 part(outlet, new THREE.BoxGeometry(7.4, .55, .14), M.wall, 0, .47, 2.63);
 part(outlet, new THREE.BoxGeometry(7.4, 1.95, .04), new THREE.MeshStandardMaterial({ color: 0xaad8ff, transparent: true, opacity: .08, roughness: .1, depthWrite: false }), 0, 1.74, 2.63, false);
-const shopLight = new THREE.PointLight(0xffdcae, 4, 9, 1.6); shopLight.position.set(0, 2.45, .2); outlet.add(shopLight);
+const shopLight = lookMat(new THREE.PointLight(0xfff1de, 5.5, 10, 1.6), { color: 0xffdcae, intensity: 4 }); shopLight.position.set(0, 2.45, .2); outlet.add(shopLight);
 /* roof (lifts off when the camera dives in) */
 const roof = new THREE.Group(); outlet.add(roof);
-const roofMat = clay(0x2c3482, { transparent: true });
+const roofMat = lookMat(clay(0x5a5d63, { transparent: true }), { color: 0x2c3482 });
 const roofSign = new THREE.MeshStandardMaterial({ color: 0x0d1022, emissive: 0xffffff, emissiveMap: signTex('SUPERMARKET', SHOP.grocery.col, 768, 96), emissiveIntensity: 1.8, transparent: true });
 part(roof, RB(7.8, .24, 5.8, .08), roofMat, 0, 2.92, 0);
 part(roof, RB(4.6, .56, .12, .05), roofSign, 0, 3.36, 2.62, false);
@@ -660,14 +674,14 @@ const cust2 = person(0x1f8a6a, { long: true, pants: 0x6a2a4a }); cust2.position.
 }
 /* product + scan beam */
 const pack = new THREE.Group(); pack.position.set(.42, 1.32, 1.17); outlet.add(pack);
-part(pack, new THREE.BoxGeometry(.16, .24, .09), clay(0xff7a2e), 0, 0, 0);
-part(pack, new THREE.BoxGeometry(.165, .06, .095), clay(0x1d8a3a), 0, .05, 0);
+{ const t = packTex().clone(); t.repeat.set(1 / PACKS, 1); t.offset.x = 5 / PACKS; t.needsUpdate = true; LOOK_REAL.push(part(pack, new THREE.BoxGeometry(.16, .24, .09), new THREE.MeshStandardMaterial({ map: t, roughness: .4 }), 0, 0, 0)); }
+LOOK_CLASSIC.push(part(pack, new THREE.BoxGeometry(.16, .24, .09), clay(0xff7a2e), 0, 0, 0), part(pack, new THREE.BoxGeometry(.165, .06, .095), clay(0x1d8a3a), 0, .05, 0));
 const beam = new THREE.Mesh(new THREE.BoxGeometry(.26, .008, .008), glow(0xff2240, 4)); beam.position.set(.42, 1.3, 1.23); outlet.add(beam);
 
 /* shelves + stock */
-const shelfMat = clay(0xb6c0e2, { roughness: .7 });
+const shelfMat = lookMat(clay(0xd3d6d9, { roughness: .42, metalness: .35 }), { color: 0xb6c0e2, roughness: .7, metalness: 0 });
 const SHELVES = [[-2.3, -2.12, 0], [0, -2.12, 0], [2.3, -2.12, 0], [-3.18, -.45, Math.PI / 2], [3.18, -.45, -Math.PI / 2]];
-const stockSlots = [];
+const stockSlots = [], backSlots = [];
 SHELVES.forEach(([sx, sz, ry]) => {
   const g = new THREE.Group(); g.position.set(sx, .2, sz); g.rotation.y = ry; outlet.add(g);
   for (const ty of [.06, .58, 1.1, 1.62]) part(g, new THREE.BoxGeometry(2, .05, .5), shelfMat, 0, ty, 0);
@@ -676,17 +690,31 @@ SHELVES.forEach(([sx, sz, ry]) => {
   g.updateMatrix();
   for (let t = 0; t < 3; t++) for (let k = 0; k < 8; k++) {
     const h = .2 + rnd() * .14, w = .16 + rnd() * .05;
-    const p = V(-.85 + k * .243, .085 + t * .52 + h / 2, 0).applyMatrix4(g.matrix);
+    const p = V(-.85 + k * .243, .085 + t * .52 + h / 2, .09).applyMatrix4(g.matrix);
     stockSlots.push({ p, h, w, ry });
+    const hb = .18 + rnd() * .16; backSlots.push({ p: V(-.85 + k * .243, .085 + t * .52 + hb / 2, -.12).applyMatrix4(g.matrix), h: hb, w: .17 + rnd() * .05, ry });
   }
 });
 const PROD_COLS = ['#e2533a', '#f4da07', '#1ed62b', '#4264d6', '#ffffff', '#ff8a3d', '#10ccf9', '#b84bd6', '#ff5fa2'];
-const stockMat = new THREE.MeshStandardMaterial({ roughness: .55, emissive: 0x10ccf9, emissiveIntensity: 0 });
+const dmyB = new THREE.Object3D();
+const stockMat = lookMat(new THREE.MeshStandardMaterial({ map: packTex(), roughness: .45, emissive: 0x10ccf9, emissiveIntensity: 0 }), { map: null, roughness: .55 });
+stockMat.onBeforeCompile = sh => {   // each pack picks its printed design from the atlas
+  sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aPack;')
+    .replace('#include <uv_vertex>', `#include <uv_vertex>\n#ifdef USE_MAP\n vMapUv = vec2((vMapUv.x + aPack) / ${PACKS}.0, vMapUv.y);\n#endif`);
+};
 const stock = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), stockMat, stockSlots.length);
+stock.geometry.setAttribute('aPack', new THREE.InstancedBufferAttribute(Float32Array.from(stockSlots, (_, i) => (i * 5 + Math.floor(i / 8)) % PACKS), 1));
 stock.castShadow = true; stock.frustumCulled = false; outlet.add(stock);
 const stockOrder = stockSlots.map((_, i) => i).sort(() => rnd() - .5);
 const stockTh = new Float32Array(stockSlots.length); stockOrder.forEach((idx, k) => { stockTh[idx] = k / stockSlots.length; });
-stockSlots.forEach((s, i) => stock.setColorAt(i, new THREE.Color(PROD_COLS[i % PROD_COLS.length])));
+stockSlots.forEach((s, i) => stock.setColorAt(i, new THREE.Color(1, 1, 1)));
+{
+  const backMat = new THREE.MeshStandardMaterial({ map: stockMat.map, roughness: .45 }); backMat.onBeforeCompile = stockMat.onBeforeCompile;
+  const back = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), backMat, backSlots.length);
+  back.geometry.setAttribute('aPack', new THREE.InstancedBufferAttribute(Float32Array.from(backSlots, (_, i) => (i * 3 + 1) % PACKS), 1));
+  backSlots.forEach((b, i) => { dmyB.position.copy(b.p); dmyB.rotation.set(0, b.ry, 0); dmyB.scale.set(b.w, b.h, .2); dmyB.updateMatrix(); back.setMatrixAt(i, dmyB.matrix); });
+  back.receiveShadow = true; outlet.add(back); LOOK_REAL.push(back);
+}
 stock.instanceColor.needsUpdate = true;
 const dmy = new THREE.Object3D();
 let stockKey = -1;
@@ -782,18 +810,18 @@ const BRANCHES = [
 /* ---------- warehouse (Warehouse Daddy) ---------- */
 const WH = V(29, 0, -1);
 const wh = new THREE.Group(); wh.position.copy(WH); wh.rotation.y = -Math.PI / 2; scene.add(wh);
-const whSlab = part(wh, RB(11.2, .3, 14, .1), clay(0x2a3478), 0, .15, 0);
+const whSlab = part(wh, RB(11.2, .3, 14, .1), lookMat(clay(0x6a6b6c, { roughness: .95 }), { color: 0x2a3478, roughness: .82 }), 0, .15, 0);
 const whBody = new THREE.Group(); wh.add(whBody);
 {
   const corr = corrugatedTex(); corr.wrapS = corr.wrapT = THREE.RepeatWrapping; corr.repeat.set(4, 1);
   part(whBody, RB(10, 4.2, 12, .06), new THREE.MeshStandardMaterial({ color: 0x2a7f95, map: corr, bumpMap: corr, bumpScale: 2, roughness: .55, metalness: .45 }), 0, 2.4, 0);
-  part(whBody, new THREE.BoxGeometry(10.04, .5, 12.04), clay(0x58607a, { roughness: .95 }), 0, .55, 0);      // concrete base course
+  part(whBody, new THREE.BoxGeometry(10.04, .5, 12.04), lookMat(clay(0x6c6e72, { roughness: .95 }), { color: 0x58607a }), 0, .55, 0);      // concrete base course
   const sh = new THREE.Shape(); sh.moveTo(-5.4, 0); sh.lineTo(5.4, 0); sh.lineTo(0, 1.6); sh.closePath();
   const rg = new THREE.ExtrudeGeometry(sh, { depth: 12.4, bevelEnabled: false }); rg.translate(0, 0, -6.2);
   const rc = corrugatedTex(); rc.wrapS = rc.wrapT = THREE.RepeatWrapping; rc.repeat.set(1.2, .7); rc.rotation = Math.PI / 2;
-  part(whBody, rg, new THREE.MeshStandardMaterial({ color: 0x3c4a78, map: rc, bumpMap: rc, bumpScale: 2, roughness: .45, metalness: .55 }), 0, 4.5, 0);
+  part(whBody, rg, lookMat(new THREE.MeshStandardMaterial({ color: 0x7c8086, map: rc, bumpMap: rc, bumpScale: 2, roughness: .45, metalness: .55 }), { color: 0x3c4a78 }), 0, 4.5, 0);
   for (const z of [-4, -2, 0, 2, 4]) for (const sx of [-5.06, 5.06]) part(whBody, new THREE.BoxGeometry(.18, 4.2, .3), clay(0x1d5a6a, { metalness: .4, roughness: .5 }), sx, 2.4, z);
-  part(whBody, new THREE.BoxGeometry(.5, .3, 12.4), clay(0x2a3350, { metalness: .5, roughness: .4 }), 0, 6.12, 0);   // ridge vent
+  part(whBody, new THREE.BoxGeometry(.5, .3, 12.4), lookMat(clay(0x3c3f44, { metalness: .5, roughness: .4 }), { color: 0x2a3350 }), 0, 6.12, 0);   // ridge vent
   for (const z of [-4.5, 4.5]) part(whBody, new THREE.CylinderGeometry(.05, .05, 4.2, 8), clay(0x2a3040, { metalness: .6 }), 5.1, 2.4, z * .6);   // downpipes
 }
 const doors = [-2.4, 2.4].map(dx => {
@@ -805,7 +833,7 @@ const doors = [-2.4, 2.4].map(dx => {
 });
 const whSignMat = new THREE.MeshStandardMaterial({ color: 0x0e3d4a, emissive: 0x10ccf9, emissiveIntensity: 1.4 });
 part(whBody, RB(7.6, .55, .12, .05), whSignMat, 0, 4.05, 6.07, false);
-part(whBody, RB(10, .7, 1.6, .03), clay(0x6a7090, { roughness: .95 }), 0, .35, 6.9);
+part(whBody, RB(10, .7, 1.6, .03), lookMat(clay(0x7d7e80, { roughness: .95 }), { color: 0x6a7090 }), 0, .35, 6.9);
 /* dock details: hazard edge, rubber bumpers, lamps, forklift, stacked pallets */
 part(whBody, new THREE.BoxGeometry(10, .03, .14), new THREE.MeshStandardMaterial({ map: hazardTex(), roughness: .6 }), 0, .715, 7.63, false);
 for (const dx of [-2.4, 2.4]) for (const s of [-.7, .7]) part(whBody, RB(.18, .28, .12, .03), clay(0x111214, { roughness: .9 }), dx + s, .42, 7.74);
@@ -1121,7 +1149,7 @@ function update(dt, now) {
   const dk = S.dusk, off = S.offline;
   skyU.top.value.copy(SKY_N.top).lerp(SKY_D.top, dk); skyU.mid.value.copy(SKY_N.mid).lerp(SKY_D.mid, dk);
   scene.fog.color.copy(FOG_NIGHT).lerp(FOG_DUSK, dk);
-  hemi.color.copy(HEMI_N).lerp(HEMI_D, dk); hemi.intensity = lerp(1.15, .5, off) + dk * .35;
+  hemi.color.copy(HEMI_N).lerp(HEMI_D, dk); hemi.intensity = lerp(HEMI_K, .45, off) + dk * .35;
   moon.color.copy(MOON_N).lerp(MOON_D, dk); moon.intensity = 1.5 + dk * .6;
   stars.material.opacity = .8 * (1 - dk);
   let flick = 1;
@@ -1137,13 +1165,13 @@ function update(dt, now) {
   /* traffic, street lights, people */
   streaks.begin(camera);
   traffic.update(Math.min(dt, .1), clamp01(ik * 1.3));
-  for (const L of lamps.lights) streaks.add(L.x, L.z, 2.4, 0xffc98a, city, .6);
+  for (const L of lamps.lights) streaks.add(L.x, L.z, 2.4, 0xffc98a, city * .5, .5);
   streaks.end();
   lamps.setLevel(city);
-  crowd.update(Math.min(dt, .1), clamp01(ik * 1.3));
+  if (look === 'real') crowd.update(Math.min(dt, .1), clamp01(ik * 1.3));
   skyX.update(Math.min(dt, .1), S.dusk);
   dockPoolMat.opacity = .55 * city; dockLampMat.color.setRGB(2.6, 2.5, 2.2).multiplyScalar(Math.max(.1, city));
-  for (const p of PEOPLE) animatePerson(p, time);
+  for (const [pr, pc] of PEOPLE) { if (pr.visible) animatePerson(pr, time); else animatePersonClassic(pc, time); }
   sound.update(S, dt, { city, time });
 
   /* 01 counter */
@@ -1324,6 +1352,34 @@ function update(dt, now) {
     L.el.style.transform = `translate3d(${(tC.x * .5 + .5) * W}px,${(-tC.y * .5 + .5) * H}px,0)`;
     L.el.style.opacity = o; L.shown = true;
   }
+}
+
+/* Realistic / Classic switch */
+const LOOK_KEY = 'rt-look';
+let look = 'real';
+const WHITE = new THREE.Color(1, 1, 1);
+function applyLook(mode) {
+  look = mode === 'classic' ? 'classic' : 'real'; const cl = look === 'classic';
+  for (const { m, real, classic } of LOOKS) { const v = cl ? classic : real; for (const k in v) { if (m[k] && m[k].isColor) m[k].setHex(v[k]); else m[k] = v[k]; } if (m.isMaterial) m.needsUpdate = true; }
+  for (const [c, r, k] of LOOKC) c.setHex(cl ? k : r);
+  HEMI_K = cl ? 1.15 : 1.0;
+  if (has3D) { scene.environment = cl ? ENV_CLASSIC : ENV_REAL; scene.environmentIntensity = cl ? .28 : .5; renderer.shadowMap.needsUpdate = true; }
+  for (const o of LOOK_REAL) o.visible = !cl;
+  for (const o of LOOK_CLASSIC) o.visible = cl;
+  stockSlots.forEach((s, i) => stock.setColorAt(i, cl ? new THREE.Color(PROD_COLS[i % PROD_COLS.length]) : WHITE)); stock.instanceColor.needsUpdate = true;
+  streaks.mat.visible = !cl;
+  root.classList.toggle('look-classic', cl);
+  const sw = document.querySelector('.look');
+  if (sw) { sw.setAttribute('aria-checked', String(!cl)); sw.querySelector('.look-t').textContent = cl ? 'Classic' : 'Realistic'; sw.title = cl ? 'Switch to the realistic look' : 'Switch to the classic look'; }
+}
+LOOK_REAL.push(...crowd.meshes, ...skyX.objects);
+{
+  let saved = null; try { saved = localStorage.getItem(LOOK_KEY); } catch {}
+  applyLook(saved || 'real');
+  document.querySelector('.look')?.addEventListener('click', () => {
+    applyLook(look === 'real' ? 'classic' : 'real');
+    try { localStorage.setItem(LOOK_KEY, look); } catch {}
+  });
 }
 
 /* adaptive quality: if frames are slow on this device, drop bloom, then shadows */

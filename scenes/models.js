@@ -480,49 +480,9 @@ export { makeSedan, makeSUV };
 /* ------------------------------------------------------------------ */
 /* People                                                              */
 /* ------------------------------------------------------------------ */
-const SKINS = [0x8d5a3b, 0x6e4329, 0xa7714c, 0x7b4d31, 0x5c3a24];
+const SKINS = [0xa86f4c, 0x8d5a3b, 0xc08560, 0x7b4d31, 0x9c6543, 0xb57a55];
 let personN = 0;
 /** a person about 1 unit tall facing +z; userData has the parts that animate */
-export function makePerson({ shirt = 0x4264d6, pants = 0x262a3a, skin, hair = 0x121010, long = false, work = false } = {}) {
-  const n = personN++;
-  const mat = c => new THREE.MeshStandardMaterial({ color: c, roughness: .75 });
-  const ms = { shirt: mat(shirt), pants: mat(pants), skin: mat(skin ?? SKINS[n % SKINS.length]), hair: mat(hair), shoe: mat(0x1a1716) };
-  const g = new THREE.Group(), body = new THREE.Group();
-  for (const sx of [-.058, .058]) { P(body, RBx(.08, .05, .15, .02), 'shoe', sx, .025, .02); P(body, new THREE.CapsuleGeometry(.05, .34, 3, 8), 'pants', sx, .26, 0); }
-  P(body, RBx(.2, .12, .13, .04), 'pants', 0, .47, 0);
-  const prof = long
-    ? [[0, 0], [.14, 0], [.125, .12], [.1, .3], [.105, .4], [.12, .5], [.135, .56], [.14, .58], [.1, .61], [0, .615]]
-    : [[0, 0], [.095, 0], [.1, .06], [.112, .18], [.13, .27], [.14, .31], [.1, .34], [0, .345]];
-  const torso = new THREE.LatheGeometry(prof.map(([a, b]) => V2(a, b)), 16); torso.scale(1, 1, .66);
-  P(body, torso, 'shirt', 0, long ? .2 : .465, 0);
-  P(body, Cyl(.032, .036, .07, 8), 'skin', 0, .83, 0);
-  const baked = bake(body);
-  for (const k in baked) { const m = new THREE.Mesh(baked[k], ms[k]); m.castShadow = true; m.receiveShadow = true; g.add(m); }
-  const head = new THREE.Group(); head.position.set(0, .86, 0); g.add(head);
-  const hd = new THREE.Mesh(new THREE.SphereGeometry(.083, 18, 14), ms.skin); hd.scale.set(1, 1.15, 1.02); hd.position.y = .09; hd.castShadow = true; head.add(hd);
-  const nose = new THREE.Mesh(Box(.022, .03, .03), ms.skin); nose.position.set(0, .085, .085); head.add(nose);
-  const hr = new THREE.Mesh(new THREE.SphereGeometry(.089, 18, 10, 0, Math.PI * 2, 0, Math.PI * .5), ms.hair); hr.scale.set(1, 1.15, 1.06); hr.position.set(0, .1, -.006); hr.rotation.x = -.25; head.add(hr);
-  if (long) { const pl = new THREE.Mesh(new THREE.CapsuleGeometry(.055, .2, 3, 8), ms.hair); pl.position.set(0, .0, -.075); head.add(pl); }
-  const arm = side => {
-    const a = new THREE.Group(); a.position.set(side * .165, .785, 0); a.rotation.z = side * .07; g.add(a);
-    const up = new THREE.Mesh(new THREE.CapsuleGeometry(.042, .12, 3, 8), ms.shirt); up.position.y = -.08; a.add(up);
-    const fo = new THREE.Mesh(new THREE.CapsuleGeometry(.033, .14, 3, 8), ms.skin); fo.position.y = -.25; a.add(fo);
-    const hn = new THREE.Mesh(new THREE.SphereGeometry(.036, 10, 8), ms.skin); hn.position.y = -.36; a.add(hn);
-    [up, fo, hn].forEach(m => { m.castShadow = true; }); return a;
-  };
-  g.userData = { head, armL: arm(-1), armR: arm(1), ph: n * 1.7, work };
-  return g;
-}
-export function animatePerson(p, t) {
-  const u = p.userData, ph = u.ph;
-  u.head.rotation.y = Math.sin(t * .45 + ph) * .38 + Math.sin(t * 1.3 + ph * 2) * .06;
-  u.head.rotation.x = Math.sin(t * .33 + ph) * .06 - .04;
-  u.armL.rotation.x = Math.sin(t * .9 + ph) * .05;
-  if (u.work) u.armR.rotation.x = -.55 - .4 * (.5 + .5 * Math.sin(t * 2.3 + ph));
-  else u.armR.rotation.x = Math.sin(t * .9 + ph + 1) * .05;
-  p.position.y = (p.userData.y0 ??= p.position.y) + Math.sin(t * 1.6 + ph) * .003;
-}
-
 /* ------------------------------------------------------------------ */
 /* Street lights                                                       */
 /* ------------------------------------------------------------------ */
@@ -695,7 +655,7 @@ export function buildStreaks(scene, max = 400) {
   const g = new THREE.PlaneGeometry(1, 1); g.rotateX(-Math.PI / 2); g.translate(0, 0, .5);
   const pos = g.attributes.position, uv = g.attributes.uv;
   for (let i = 0; i < pos.count; i++) uv.setXY(i, pos.getX(i) + .5, pos.getZ(i));   // v = 0 under the light, 1 toward the viewer
-  const mat = new THREE.MeshBasicMaterial({ map: streakTex(), transparent: true, opacity: .55, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, fog: true });
+  const mat = new THREE.MeshBasicMaterial({ map: streakTex(), transparent: true, opacity: .45, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, fog: true });
   const im = new THREE.InstancedMesh(g, mat, max); im.frustumCulled = false; im.count = 0; im.renderOrder = 2; scene.add(im);
   im.setColorAt(0, new THREE.Color()); 
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), p = V3(), s = V3(), col = new THREE.Color();
@@ -740,7 +700,7 @@ export function buildSkyExtras(sky, rnd = mulberry(5)) {
   const moon = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex(mc), color: 0xffffff, transparent: true, depthWrite: false, fog: false, toneMapped: false }));
   moon.position.set(-34, 56, 30).normalize().multiplyScalar(500); moon.scale.set(70, 70, 1); sky.add(moon);
   return {
-    moon,
+    moon, objects: [moon, ...clouds],
     update(dt, dusk = 0) {
       for (const sp of clouds) { const u = sp.userData; u.a += u.sp * dt; sp.position.set(Math.cos(u.a) * Math.cos(u.e) * 480, Math.sin(u.e) * 480, Math.sin(u.a) * Math.cos(u.e) * 480); sp.material.color.setHex(0x7a6fb8).lerp(new THREE.Color(0xe0907e), dusk); }
       moon.material.opacity = 1 - dusk * .7;
@@ -748,58 +708,250 @@ export function buildSkyExtras(sky, rnd = mulberry(5)) {
   };
 }
 
-/** people walking along the footpaths: one InstancedMesh per body part, so a whole crowd costs five draw calls */
-export function buildCrowd(scene, paths, rnd, n = 24) {
-  const mat = () => new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .8 });
-  const torsoG = mergeGeometries([
-    new THREE.LatheGeometry([[0, 0], [.1, 0], [.11, .12], [.13, .24], [.14, .3], [.1, .34], [0, .345]].map(([a, b]) => V2(a, b)), 12).scale(1, 1, .66).translate(0, .44, 0),
-    RBx(.2, .12, .13, .04).translate(0, .47, 0), Cyl(.032, .036, .07, 8).translate(0, .82, 0),
-  ].map(clean));
-  const headG = mergeGeometries([new THREE.SphereGeometry(.083, 14, 10).scale(1, 1.15, 1.02).translate(0, .95, 0), Box(.022, .03, .03).translate(0, .945, .085)].map(clean));
-  const hairG = new THREE.SphereGeometry(.089, 14, 8, 0, Math.PI * 2, 0, Math.PI * .5).scale(1, 1.15, 1.06).rotateX(-.25).translate(0, .96, -.006);
-  const legG = mergeGeometries([new THREE.CapsuleGeometry(.05, .34, 3, 8).translate(0, -.21, 0), RBx(.08, .05, .15, .02).translate(0, -.445, .02)].map(clean));
-  const armG = new THREE.CapsuleGeometry(.04, .27, 3, 8).translate(0, -.18, 0);
-  const parts = [['torso', torsoG, 1], ['head', headG, 1], ['hair', hairG, 1], ['leg', legG, 2], ['arm', armG, 2]].map(([k, geo, per]) => {
-    const im = new THREE.InstancedMesh(geo, mat(), n * per); im.castShadow = false; im.receiveShadow = true; im.frustumCulled = false; scene.add(im); return [k, im];   // no shadow: tiny at this distance
-  });
-  const P_ = Object.fromEntries(parts);
-  const SHIRTS = [0xf2f0ea, 0x6fa8dc, 0x9a2a3a, 0xd9a43a, 0x2f8a5a, 0xc75b8f, 0x3b4fa8, 0xe8e0c8, 0x8a5a2b, 0x2a2e38, 0xe06a3a];
-  const PANTS = [0x22252f, 0x2e3a5a, 0x4a4036, 0x1a1c22, 0x6a6052, 0x3a2a4a];
-  const walkers = [];
-  for (let i = 0; i < n; i++) {
-    const path = paths[Math.floor(rnd() * paths.length)];
-    const w = { path, u: rnd(), dir: rnd() < .5 ? 1 : -1, sp: .55 + rnd() * .3, ph: rnd() * 6.28, side: rnd() < .5 ? 1 : -1, sc: .92 + rnd() * .14 };
-    P_.torso.setColorAt(i, new THREE.Color(SHIRTS[Math.floor(rnd() * SHIRTS.length)]));
-    P_.head.setColorAt(i, new THREE.Color(SKINS[Math.floor(rnd() * SKINS.length)]));
-    P_.hair.setColorAt(i, new THREE.Color(rnd() < .85 ? 0x121010 : 0x5a5a5a));
-    const pc = new THREE.Color(PANTS[Math.floor(rnd() * PANTS.length)]);
-    P_.leg.setColorAt(i * 2, pc); P_.leg.setColorAt(i * 2 + 1, pc);
-    const tc = new THREE.Color(); P_.torso.getColorAt(i, tc); P_.arm.setColorAt(i * 2, tc); P_.arm.setColorAt(i * 2 + 1, tc);
-    walkers.push(w);
+/* ------------------------------------------------------------------ */
+/* People: real adult proportions (head about 1/7.5 of the height)     */
+/* ------------------------------------------------------------------ */
+// All sizes are for a figure 1 unit tall standing on y = 0, then scaled to the person's height.
+// Legs hang from a hip pivot and arms from a shoulder pivot, so they can swing.
+const HIP_Y = .5, SHOULDER_Y = .812;
+function headGeo() {
+  const g = new THREE.SphereGeometry(1, 18, 14), p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    let x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const low = Math.max(0, -y);                       // narrower jaw and chin below the cheekbones
+    x *= .047 * (1 - .3 * low * low); z *= .056 * (1 - .12 * low);
+    if (z > 0) z *= 1 + .08 * Math.max(0, -y - .2);    // chin sits a little forward
+    if (z < 0 && y > -.2) z *= 1.08;                    // fuller back of the skull
+    y *= .071;
+    p.setXYZ(i, x, y, z);
   }
-  parts.forEach(([, im]) => { im.instanceColor.needsUpdate = true; });
-  const B = new THREE.Matrix4(), L = new THREE.Matrix4(), T = new THREE.Matrix4(), R = new THREE.Matrix4(), q = new THREE.Quaternion(), p = V3(), s = V3();
+  g.computeVertexNormals(); return g.translate(0, .932, 0);
+}
+export function humanParts({ female = false, long = false } = {}) {
+  const sw = female ? .098 : .112;                                         // half shoulder width
+  const torsoProf = female
+    ? [[0, .56], [.078, .56], [.07, .6], [.068, .64], [.078, .7], [.088, .74], [.09, .78], [.082, .81], [.05, .832], [.026, .84], [0, .845]]
+    : [[0, .56], [.082, .56], [.078, .6], [.082, .66], [.092, .72], [.098, .77], [.096, .805], [.06, .83], [.03, .842], [0, .848]];
+  const torso = new THREE.LatheGeometry(torsoProf.map(([a, b]) => V2(a, b)), 20).scale(1, 1, .62);
+  const shoulders = [-1, 1].map(s => new THREE.SphereGeometry(.034, 12, 8).scale(1, .85, .9).translate(s * (sw - .022), .8, 0));
+  const collar = Cyl(.03, .034, .018, 14, true).translate(0, .838, -.002);
+  const pelvisProf = female
+    ? [[0, .455], [.07, .455], [.098, .5], [.094, .56], [.078, .62], [0, .625]]
+    : [[0, .455], [.07, .455], [.09, .5], [.088, .56], [.08, .615], [0, .62]];
+  const pelvis = new THREE.LatheGeometry(pelvisProf.map(([a, b]) => V2(a, b)), 18).scale(1, 1, .68);
+  const belt = Cyl(.083, .083, .012, 18, true).scale(1, 1, .68).translate(0, .6, 0);
+  const neck = Cyl(.024, .028, .06, 10).translate(0, .855, -.004);
+  const ears = [-1, 1].map(s => new THREE.SphereGeometry(1, 8, 6).scale(.006, .017, .011).translate(s * .046, .93, -.002));
+  const nose = new THREE.ConeGeometry(.01, .024, 4).rotateX(Math.PI / 2 + .35).translate(0, .924, .058);
+  const eyes = [-1, 1].map(s => new THREE.SphereGeometry(.0062, 8, 6).translate(s * .0165, .941, .049));
+  const brows = [-1, 1].map(s => Box(.017, .004, .006).rotateZ(-s * .12).translate(s * .0175, .952, .051));
+  // hair: a cap that covers the crown and the back of the head, plus a fall of hair for long styles
+  const hairCap = new THREE.SphereGeometry(1, 16, 9, 0, Math.PI * 2, 0, Math.PI * .56).scale(.0505, .074, .06).rotateX(-.42).translate(0, .938, -.004);
+  const hair = [hairCap];
+  if (long) hair.push(new THREE.CapsuleGeometry(.04, .11, 4, 14).scale(1.08, 1, .5).translate(0, .86, -.045),   // hair falling down the back
+    ...[-1, 1].map(s => new THREE.CapsuleGeometry(.013, .06, 3, 8).rotateZ(s * .06).translate(s * .041, .905, -.014)));   // strands framing the face
+  // a leg in its hip-pivot frame: thigh tapers to the knee, trousers fall straight to the shoe
+  const leg = mergeGeometries([Cyl(.036, .05, .22, 12).translate(0, -.11, 0), new THREE.SphereGeometry(.036, 10, 6).translate(0, -.22, .004), Cyl(.03, .036, .22, 12).translate(0, -.33, 0)].map(clean));
+  const shoe = mergeGeometries([RBx(.046, .034, .1, .014).translate(0, -.478, .022), RBx(.046, .012, .108, .005).translate(0, -.49, .022)].map(clean));
+  // an arm in its shoulder-pivot frame (hanging straight down); the forearm has its own elbow pivot at y = -.19
+  const sleeve = Cyl(.033, .036, .11, 12).translate(0, -.05, 0);
+  const upper = Cyl(.025, .029, .19, 10).translate(0, -.095, 0);
+  const fore = mergeGeometries([new THREE.SphereGeometry(.024, 10, 6).translate(0, 0, 0), Cyl(.018, .024, .15, 10).translate(0, -.075, 0),
+    RBx(.022, .062, .042, .01).translate(0, -.18, .004), RBx(.012, .03, .014, .005).rotateZ(.3).translate(.014, -.16, .018)].map(clean));
   return {
+    sw,
+    shirt: mergeGeometries([torso, collar, ...shoulders].map(clean)), pants: mergeGeometries([pelvis].map(clean)), belt: clean(belt),
+    skin: mergeGeometries([neck, headGeo(), nose, ...ears].map(clean)), eyes: mergeGeometries([...eyes, ...brows].map(clean)),
+    hair: mergeGeometries(hair.map(clean)), leg, shoe, sleeve: clean(sleeve), upper: clean(upper), fore,
+  };
+}
+const HP = {};
+const humanCached = (female, long) => HP[`${female}${long}`] ??= humanParts({ female, long });
+
+export function makePerson({ shirt = 0x4264d6, pants = 0x262a3a, skin, hair = 0x121010, long = false, work = false, height } = {}) {
+  const n = personN++, female = long;
+  const H = height ?? (female ? 1.0 : 1.05) * (.97 + ((n * 37) % 10) / 100);
+  const G = humanCached(female, long);
+  const skinC = skin ?? SKINS[n % SKINS.length];
+  const fabric = (c, r = .9) => new THREE.MeshStandardMaterial({ color: c, roughness: r });
+  const ms = {
+    shirt: fabric(shirt), pants: fabric(pants, .85), belt: fabric(0x1a1410, .5),
+    skin: new THREE.MeshStandardMaterial({ color: skinC, roughness: .55 }), eyes: fabric(0x120c0a, .3),
+    hair: new THREE.MeshStandardMaterial({ color: hair, roughness: .6 }), shoe: new THREE.MeshStandardMaterial({ color: 0x17130f, roughness: .45 }),
+  };
+  const g = new THREE.Group(), body = new THREE.Group(); body.scale.setScalar(H); g.add(body);
+  const mesh = (geo, m, parent, cast = true) => { const o = new THREE.Mesh(geo, m); o.castShadow = cast; o.receiveShadow = true; parent.add(o); return o; };
+  mesh(G.shirt, ms.shirt, body); mesh(G.pants, ms.pants, body); mesh(G.belt, ms.belt, body, false);
+  const head = new THREE.Group(); head.position.y = .86; body.add(head);      // the head turns about the neck
+  const hd = new THREE.Group(); hd.position.y = -.86; head.add(hd);
+  mesh(G.skin, ms.skin, hd); mesh(G.eyes, ms.eyes, hd, false); mesh(G.hair, ms.hair, hd);
+  const legs = [-1, 1].map(s => { const L = new THREE.Group(); L.position.set(s * .045, HIP_Y, 0); body.add(L); mesh(G.leg, ms.pants, L); mesh(G.shoe, ms.shoe, L); return L; });
+  const arm = s => {
+    const a = new THREE.Group(); a.position.set(s * (G.sw - .012), SHOULDER_Y - .012, 0); a.rotation.z = s * .06; body.add(a);
+    mesh(G.sleeve, ms.shirt, a); mesh(G.upper, ms.skin, a);
+    const f = new THREE.Group(); f.position.y = -.19; a.add(f); mesh(G.fore, ms.skin, f);
+    a.userData.fore = f; return a;
+  };
+  g.userData = { head, armL: arm(-1), armR: arm(1), legs, ph: n * 1.7, work };
+  return g;
+}
+export function animatePerson(p, t) {
+  const u = p.userData, ph = u.ph;
+  u.head.rotation.y = Math.sin(t * .45 + ph) * .3 + Math.sin(t * 1.3 + ph * 2) * .05;
+  u.head.rotation.x = Math.sin(t * .33 + ph) * .05 + (u.work ? .18 : .02);
+  u.armL.rotation.x = Math.sin(t * .9 + ph) * .04; u.armL.userData.fore.rotation.x = -.12;
+  if (u.work) {   // scanning and typing at the till: upper arm forward, elbow bent
+    const k = .5 + .5 * Math.sin(t * 2.3 + ph);
+    u.armR.rotation.x = -.45 - .2 * k; u.armR.userData.fore.rotation.x = -1.0 - .25 * k;
+    u.armL.rotation.x = -.3; u.armL.userData.fore.rotation.x = -.9;
+  } else { u.armR.rotation.x = Math.sin(t * .9 + ph + 1) * .04; u.armR.userData.fore.rotation.x = -.12; }
+  const breathe = Math.sin(t * 1.6 + ph) * .003;
+  p.position.y = (u.y0 ??= p.position.y) + breathe;
+}
+
+/** people walking along the footpaths: a few InstancedMeshes per body part, so a whole crowd costs about a dozen draw calls */
+export function buildCrowd(scene, paths, rnd, n = 24) {
+  const GM = humanCached(false, false), GF = humanCached(true, true);
+  const mat = r => new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: r });
+  const nF = Math.floor(n * .45), split = [{ G: GM, n: n - nF }, { G: GF, n: nF }];
+  const SHIRTS = [0xf2f0ea, 0x6f8fb8, 0x8a2a36, 0xc9a24a, 0x2f6a52, 0xb0577f, 0x34467a, 0xe2dccb, 0x7a5232, 0x2a2e38, 0xc8643c, 0x9aa0a8];
+  const PANTS = [0x22252f, 0x2e3a5a, 0x4a4036, 0x1a1c22, 0x6a6052, 0x3a3540, 0x5a6270];
+  const walkers = [], groups = [];
+  split.forEach(({ G, n: cnt }) => {
+    const im = (geo, per, r) => { const m = new THREE.InstancedMesh(geo, mat(r), cnt * per); m.castShadow = false; m.receiveShadow = true; m.frustumCulled = false; scene.add(m); return m; };
+    const P_ = { shirt: im(G.shirt, 1, .9), pants: im(G.pants, 1, .85), skin: im(G.skin, 1, .55), hair: im(G.hair, 1, .6), leg: im(G.leg, 2, .85), shoe: im(G.shoe, 2, .45), sleeve: im(G.sleeve, 2, .9), arm: im(mergeGeometries([G.upper, G.fore.clone().translate(0, -.19, 0)]), 2, .55) };
+    const ws = [];
+    for (let i = 0; i < cnt; i++) {
+      const path = paths[Math.floor(rnd() * paths.length)];
+      const w = { path, u: rnd(), dir: rnd() < .5 ? 1 : -1, sp: .5 + rnd() * .28, ph: rnd() * 6.28, side: rnd() < .5 ? 1 : -1, sc: (G === GF ? 1.0 : 1.05) * (.95 + rnd() * .08) };
+      const shirt = new THREE.Color(SHIRTS[Math.floor(rnd() * SHIRTS.length)]), skin = new THREE.Color(SKINS[Math.floor(rnd() * SKINS.length)]), pants = new THREE.Color(PANTS[Math.floor(rnd() * PANTS.length)]);
+      P_.shirt.setColorAt(i, shirt); P_.pants.setColorAt(i, pants); P_.skin.setColorAt(i, skin); P_.hair.setColorAt(i, new THREE.Color(rnd() < .85 ? 0x110d0b : 0x56524e));
+      for (const k of [0, 1]) { P_.leg.setColorAt(i * 2 + k, pants); P_.shoe.setColorAt(i * 2 + k, new THREE.Color(0x17130f)); P_.sleeve.setColorAt(i * 2 + k, shirt); P_.arm.setColorAt(i * 2 + k, skin); }
+      ws.push(w);
+    }
+    Object.values(P_).forEach(m => { m.instanceColor.needsUpdate = true; });
+    groups.push({ P_, ws, G }); walkers.push(...ws);
+  });
+  const B = new THREE.Matrix4(), L = new THREE.Matrix4(), T = new THREE.Matrix4(), R = new THREE.Matrix4(), q = new THREE.Quaternion(), p = V3(), s = V3();
+  let shown = 0;
+  return {
+    meshes: groups.flatMap(gr => Object.values(gr.P_)),
     update(dt, vis = 1) {
-      walkers.forEach((w, i) => {
-        const [x1, z1, x2, z2, off] = w.path, len = Math.hypot(x2 - x1, z2 - z1);
-        w.u += w.dir * w.sp * dt / len;
-        if (w.u > 1) { w.u = 1; w.dir = -1; } else if (w.u < 0) { w.u = 0; w.dir = 1; }
-        w.ph += w.sp * dt * 9.5;
-        const hz = z1 === z2, ox = hz ? 0 : off * w.side, oz = hz ? off * w.side : 0;
-        p.set(x1 + (x2 - x1) * w.u + ox, Math.abs(Math.cos(w.ph)) * .018, z1 + (z2 - z1) * w.u + oz);
-        const yaw = Math.atan2((x2 - x1) * w.dir, (z2 - z1) * w.dir);
-        q.setFromAxisAngle(Y_AXIS, yaw); s.setScalar(w.sc * (i < n * vis ? 1 : 0.0001));
-        B.compose(p, q, s);
-        P_.torso.setMatrixAt(i, B); P_.head.setMatrixAt(i, B); P_.hair.setMatrixAt(i, B);
-        const sw = Math.sin(w.ph) * .55;
-        for (const k of [0, 1]) {
-          const sg = k ? 1 : -1;
-          L.copy(B).multiply(T.makeTranslation(sg * .058, .47, 0)).multiply(R.makeRotationX(sg * sw)); P_.leg.setMatrixAt(i * 2 + k, L);
-          L.copy(B).multiply(T.makeTranslation(sg * .165, .785, 0)).multiply(R.makeRotationX(-sg * sw * .8)).multiply(T.makeRotationZ(sg * .07)); P_.arm.setMatrixAt(i * 2 + k, L);
-        }
-      });
-      parts.forEach(([, im]) => { im.instanceMatrix.needsUpdate = true; });
+      shown = 0;
+      for (const { P_, ws, G } of groups) {
+        ws.forEach((w, i) => {
+          const [x1, z1, x2, z2, off] = w.path, len = Math.hypot(x2 - x1, z2 - z1);
+          w.u += w.dir * w.sp * dt / len;
+          if (w.u > 1) { w.u = 1; w.dir = -1; } else if (w.u < 0) { w.u = 0; w.dir = 1; }
+          w.ph += w.sp * dt * 8.2;
+          const hz = z1 === z2, ox = hz ? 0 : off * w.side, oz = hz ? off * w.side : 0;
+          p.set(x1 + (x2 - x1) * w.u + ox, Math.abs(Math.cos(w.ph)) * .012, z1 + (z2 - z1) * w.u + oz);
+          q.setFromAxisAngle(Y_AXIS, Math.atan2((x2 - x1) * w.dir, (z2 - z1) * w.dir));
+          s.setScalar(w.sc * (shown++ < walkers.length * vis ? 1 : .0001));
+          B.compose(p, q, s);
+          P_.shirt.setMatrixAt(i, B); P_.pants.setMatrixAt(i, B); P_.skin.setMatrixAt(i, B); P_.hair.setMatrixAt(i, B);
+          const sw = Math.sin(w.ph) * .42;
+          for (const k of [0, 1]) {
+            const sg = k ? 1 : -1;
+            L.copy(B).multiply(T.makeTranslation(sg * .045, HIP_Y, 0)).multiply(R.makeRotationX(sg * sw)); P_.leg.setMatrixAt(i * 2 + k, L); P_.shoe.setMatrixAt(i * 2 + k, L);
+            L.copy(B).multiply(T.makeTranslation(sg * (G.sw - .012), SHOULDER_Y - .012, 0)).multiply(R.makeRotationX(-sg * sw * .7)).multiply(T.makeRotationZ(sg * .06));
+            P_.sleeve.setMatrixAt(i * 2 + k, L); P_.arm.setMatrixAt(i * 2 + k, L);
+          }
+        });
+        Object.values(P_).forEach(m => { m.instanceMatrix.needsUpdate = true; });
+      }
     },
   };
 }
+
+/* ------------------------------------------------------------------ */
+/* Real surfaces: paving, open ground, product packaging               */
+/* ------------------------------------------------------------------ */
+/** concrete paving slabs with worn joints and stains */
+export function pavingTex() {
+  const [c, x] = cvs(512, 512), r = mulberry(31);
+  x.fillStyle = '#8a8a86'; x.fillRect(0, 0, 512, 512);
+  for (let j = 0; j < 8; j++) for (let i = 0; i < 8; i++) {
+    const k = 132 + Math.floor(r() * 10); x.fillStyle = `rgb(${k},${k - 1},${k - 4})`; x.fillRect(i * 64 + 1, j * 64 + 1, 62, 62);
+  }
+  noise(x, 512, 512, 22000, .35, ['#6e6e6a', '#a3a39e', '#5a5a57', '#b2b0aa'], r);
+  for (let i = 0; i < 40; i++) { const g = x.createRadialGradient(0, 0, 0, 0, 0, 1); x.save(); x.translate(r() * 512, r() * 512); x.scale(20 + r() * 50, 12 + r() * 30); g.addColorStop(0, 'rgba(40,38,34,.22)'); g.addColorStop(1, 'rgba(40,38,34,0)'); x.fillStyle = g; x.beginPath(); x.arc(0, 0, 1, 0, 7); x.fill(); x.restore(); }
+  x.fillStyle = 'rgba(60,60,56,.35)'; for (let i = 0; i <= 8; i++) { x.fillRect(i * 64 - 1, 0, 2, 512); x.fillRect(0, i * 64 - 1, 512, 2); }
+  return tex(c, 1, 1);
+}
+/** open ground: patchy dry grass and earth */
+export function groundTex() {
+  const [c, x] = cvs(512, 512), r = mulberry(17);
+  x.fillStyle = '#3d4a2e'; x.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 90; i++) { const px = r() * 512, py = r() * 512, rad = 20 + r() * 70; const g = x.createRadialGradient(px, py, 0, px, py, rad); const earth = r() < .45; g.addColorStop(0, earth ? 'rgba(92,78,58,.55)' : 'rgba(70,88,48,.5)'); g.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = g; x.fillRect(0, 0, 512, 512); }
+  noise(x, 512, 512, 30000, .5, ['#2c3620', '#56643c', '#6b5c44', '#48552f'], r);
+  return tex(c, 1, 1);
+}
+/** a row of product packs printed side by side: rice, atta, tea, oil, soap, biscuits, milk, dal (generic, no real brands) */
+export const PACKS = 8;
+export function packTex() {
+  const W = 256, H = 384, [c, x] = cvs(W * PACKS, H), r = mulberry(41);
+  const designs = [
+    ['#f3efe4', '#b3262e', 'RICE', 'Basmati · 5 kg'], ['#e9b949', '#7a3b12', 'ATTA', 'Whole wheat'], ['#1f5e3a', '#f4d36b', 'TEA', 'Strong · 500 g'], ['#f6c21c', '#1d4f9a', 'OIL', 'Sunflower · 1 L'],
+    ['#2f7fd0', '#ffffff', 'SOAP', 'Fresh · 4 pack'], ['#c8392b', '#ffe7b0', 'BISCUITS', 'Glucose'], ['#ffffff', '#1d5fb8', 'MILK', 'Toned · 1 L'], ['#e6702a', '#fff6e6', 'DAL', 'Toor · 1 kg'],
+  ];
+  designs.forEach(([bg, fg, name, sub], i) => {
+    const ox = i * W;
+    const g = x.createLinearGradient(ox, 0, ox + W, 0); g.addColorStop(0, bg); g.addColorStop(.5, bg); g.addColorStop(1, 'rgba(0,0,0,.25)');
+    x.fillStyle = bg; x.fillRect(ox, 0, W, H); x.fillStyle = g; x.globalAlpha = .35; x.fillRect(ox, 0, W, H); x.globalAlpha = 1;
+    x.fillStyle = fg; x.fillRect(ox, 40, W, 10); x.fillRect(ox, H - 70, W, 6);
+    x.beginPath(); x.ellipse(ox + W / 2, 170, 92, 62, 0, 0, 7); x.fillStyle = fg; x.globalAlpha = .9; x.fill(); x.globalAlpha = 1;
+    x.fillStyle = bg; x.font = FONT(800, name.length > 5 ? 38 : 54); x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(name, ox + W / 2, 172);
+    x.fillStyle = fg; x.font = FONT(600, 26); x.fillText(sub, ox + W / 2, 282);
+    x.fillStyle = 'rgba(255,255,255,.9)'; x.fillRect(ox + W - 74, H - 52, 58, 34); x.fillStyle = '#111';               // barcode
+    for (let b = 0; b < 18; b++) x.fillRect(ox + W - 70 + b * 3, H - 48, r() < .5 ? 1 : 2, 26);
+    x.fillStyle = 'rgba(255,255,255,.18)'; x.fillRect(ox + 14, 0, 18, H);                                               // sheen on the pack
+  });
+  const t = tex(c); t.anisotropy = 4; return t;
+}
+
+/* ------------------------------------------------------------------ */
+/* Classic style people (the original stylised figures, for the Classic look) */
+/* ------------------------------------------------------------------ */
+const SKINS_CLASSIC = [0x8d5a3b, 0x6e4329, 0xa7714c, 0x7b4d31, 0x5c3a24];
+let personClassicN = 0;
+export function makePersonClassic({ shirt = 0x4264d6, pants = 0x262a3a, skin, hair = 0x121010, long = false, work = false } = {}) {
+  const n = personClassicN++;
+  const mat = c => new THREE.MeshStandardMaterial({ color: c, roughness: .75 });
+  const ms = { shirt: mat(shirt), pants: mat(pants), skin: mat(skin ?? SKINS_CLASSIC[n % SKINS_CLASSIC.length]), hair: mat(hair), shoe: mat(0x1a1716) };
+  const g = new THREE.Group(), body = new THREE.Group();
+  for (const sx of [-.058, .058]) { P(body, RBx(.08, .05, .15, .02), 'shoe', sx, .025, .02); P(body, new THREE.CapsuleGeometry(.05, .34, 3, 8), 'pants', sx, .26, 0); }
+  P(body, RBx(.2, .12, .13, .04), 'pants', 0, .47, 0);
+  const prof = long
+    ? [[0, 0], [.14, 0], [.125, .12], [.1, .3], [.105, .4], [.12, .5], [.135, .56], [.14, .58], [.1, .61], [0, .615]]
+    : [[0, 0], [.095, 0], [.1, .06], [.112, .18], [.13, .27], [.14, .31], [.1, .34], [0, .345]];
+  const torso = new THREE.LatheGeometry(prof.map(([a, b]) => V2(a, b)), 16); torso.scale(1, 1, .66);
+  P(body, torso, 'shirt', 0, long ? .2 : .465, 0);
+  P(body, Cyl(.032, .036, .07, 8), 'skin', 0, .83, 0);
+  const baked = bake(body);
+  for (const k in baked) { const m = new THREE.Mesh(baked[k], ms[k]); m.castShadow = true; m.receiveShadow = true; g.add(m); }
+  const head = new THREE.Group(); head.position.set(0, .86, 0); g.add(head);
+  const hd = new THREE.Mesh(new THREE.SphereGeometry(.083, 18, 14), ms.skin); hd.scale.set(1, 1.15, 1.02); hd.position.y = .09; hd.castShadow = true; head.add(hd);
+  const nose = new THREE.Mesh(Box(.022, .03, .03), ms.skin); nose.position.set(0, .085, .085); head.add(nose);
+  const hr = new THREE.Mesh(new THREE.SphereGeometry(.089, 18, 10, 0, Math.PI * 2, 0, Math.PI * .5), ms.hair); hr.scale.set(1, 1.15, 1.06); hr.position.set(0, .1, -.006); hr.rotation.x = -.25; head.add(hr);
+  if (long) { const pl = new THREE.Mesh(new THREE.CapsuleGeometry(.055, .2, 3, 8), ms.hair); pl.position.set(0, .0, -.075); head.add(pl); }
+  const arm = side => {
+    const a = new THREE.Group(); a.position.set(side * .165, .785, 0); a.rotation.z = side * .07; g.add(a);
+    const up = new THREE.Mesh(new THREE.CapsuleGeometry(.042, .12, 3, 8), ms.shirt); up.position.y = -.08; a.add(up);
+    const fo = new THREE.Mesh(new THREE.CapsuleGeometry(.033, .14, 3, 8), ms.skin); fo.position.y = -.25; a.add(fo);
+    const hn = new THREE.Mesh(new THREE.SphereGeometry(.036, 10, 8), ms.skin); hn.position.y = -.36; a.add(hn);
+    [up, fo, hn].forEach(m => { m.castShadow = true; }); return a;
+  };
+  g.userData = { head, armL: arm(-1), armR: arm(1), ph: n * 1.7, work };
+  return g;
+}
+export function animatePersonClassic(p, t) {
+  const u = p.userData, ph = u.ph;
+  u.head.rotation.y = Math.sin(t * .45 + ph) * .38 + Math.sin(t * 1.3 + ph * 2) * .06;
+  u.head.rotation.x = Math.sin(t * .33 + ph) * .06 - .04;
+  u.armL.rotation.x = Math.sin(t * .9 + ph) * .05;
+  if (u.work) u.armR.rotation.x = -.55 - .4 * (.5 + .5 * Math.sin(t * 2.3 + ph));
+  else u.armR.rotation.x = Math.sin(t * .9 + ph + 1) * .05;
+  p.position.y = (p.userData.y0 ??= p.position.y) + Math.sin(t * 1.6 + ph) * .003;
+}
+

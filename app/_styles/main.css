@@ -65,6 +65,19 @@
   .btn.sm{padding:11px 18px;font-size:14px}
   /* sound toggle */
   .nav-r{position:relative;display:flex;align-items:center;gap:10px}
+  /* Realistic / Classic style switch (works like a light/dark toggle) */
+  .look{display:inline-flex;align-items:center;gap:9px;height:42px;padding:0 14px 0 6px;border-radius:999px;border:1.5px solid color-mix(in srgb,currentColor 32%,transparent);background:transparent;color:inherit;font:600 14px/1 'Plus Jakarta Sans',sans-serif;cursor:pointer;transition:border-color .3s}
+  .look:hover{border-color:color-mix(in srgb,currentColor 75%,transparent)}
+  .look-tr{position:relative;display:inline-flex;align-items:center;justify-content:space-between;width:58px;height:30px;padding:0 7px;border-radius:999px;background:rgba(255,255,255,.1)}
+  .look-i{position:relative;z-index:1;width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linejoin:round;opacity:.55;transition:opacity .3s,color .3s}
+  .look-k{position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#4264d6;box-shadow:0 2px 8px rgba(0,0,0,.35);transition:transform .35s cubic-bezier(.3,1.4,.5,1)}
+  .look[aria-checked="true"] .look-k{transform:translateX(28px);background:#10ccf9}
+  .look[aria-checked="true"] .look-i-r,.look[aria-checked="false"] .look-i-c{opacity:1;color:#06122a}
+  html.look-classic .lens{display:none}
+  @media (prefers-reduced-motion:reduce){.look-k,.look-i{transition:none}}
+  html.no3d .look{display:none}
+  .snd,.nav-r .btn{white-space:nowrap}
+  @media (max-width:1180px){.look{padding:0 4px}.look .look-t{display:none}}
   .snd{display:inline-flex;align-items:center;gap:9px;height:42px;padding:0 16px 0 14px;border-radius:999px;border:1.5px solid color-mix(in srgb,currentColor 32%,transparent);background:transparent;color:inherit;font:600 14px/1 'Plus Jakarta Sans',sans-serif;cursor:pointer;transition:border-color .3s,background .3s}
   .snd:hover{border-color:color-mix(in srgb,currentColor 75%,transparent)}
   .snd:focus-visible{outline:2px solid #10ccf9;outline-offset:3px}
@@ -310,9 +323,17 @@
     body{font-size:16px}
     .links,.rail{display:none}
     .snd{height:38px;padding:0 12px}.snd .snd-t{display:none}
-    .nav{gap:12px}.nav-r{gap:8px}.nav-r .btn.sm{white-space:nowrap;padding:10px 15px}.logo small{white-space:nowrap}
+    /* phones: the switch is one round button showing the current style (camera = realistic, cube = classic) */
+    .look{width:38px;height:38px;padding:0;justify-content:center}.look .look-t{display:none}
+    .look-tr{width:auto;height:auto;padding:0;background:none}.look-k{display:none}
+    .look-i{width:18px;height:18px;opacity:1;color:inherit}
+    .look[aria-checked="true"] .look-i-r,.look[aria-checked="false"] .look-i-c{color:inherit}
+    .look[aria-checked="true"] .look-i-c,.look[aria-checked="false"] .look-i-r{display:none}
+    .look[aria-checked="true"]{border-color:#10ccf9;background:rgba(16,204,249,.14)}
+    .snd{padding:0 10px}
+    .nav{gap:8px}.nav-r{gap:6px}.nav-r .btn.sm{white-space:nowrap;padding:10px 12px}.logo small{white-space:nowrap}
     @media (max-width:400px){.logo small{display:none}}
-    @media (max-width:350px){.nav-r .btn.sm{padding:9px 12px;font-size:13px}.logo{font-size:16px}}
+    @media (max-width:360px){.nav-r .btn.sm{padding:9px 10px;font-size:13px}.logo{font-size:16px;gap:8px}.logo .mark+span{display:none}}
     .panel{align-items:flex-end;padding:0 22px 6vh;justify-content:flex-start!important;text-align:left!important}
     .pc{max-width:100%}
     .pc::before{inset:-70px -30px -60px;background:linear-gradient(to top,rgba(7,6,32,.94) 50%,rgba(7,6,32,0))}
