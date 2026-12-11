@@ -190,8 +190,28 @@
   html.look-classic .lens{display:none}
   @media (prefers-reduced-motion:reduce){.look-k,.look-i{transition:none}}
   html.no3d .look{display:none}
+  /* festival night picker */
+  .fest{position:relative}
+  .fest[hidden],html.no3d .fest{display:none}
+  .fest-btn{display:inline-flex;align-items:center;gap:8px;height:42px;padding:0 14px 0 11px;border-radius:999px;border:1.5px solid color-mix(in srgb,currentColor 32%,transparent);background:transparent;color:inherit;font:600 14px/1 'Plus Jakarta Sans',sans-serif;cursor:pointer;white-space:nowrap;transition:border-color .3s,background .3s}
+  .fest-btn svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round}
+  .fest-btn.on{border-color:#F4DA07;background:rgba(244,218,7,.12)}
+  .fest-btn.on svg{stroke:#F4DA07}
+  .fest-btn:focus-visible{outline:2px solid #10CCF9;outline-offset:3px}
+  .fest-menu{position:absolute;top:calc(100% + 10px);right:0;z-index:60;min-width:200px;padding:8px;border-radius:18px;background:rgba(12,17,64,.94);border:1px solid rgba(16,204,249,.28);box-shadow:0 20px 50px rgba(4,3,26,.55);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);color:#eef4ff}
+  .fest-menu[hidden]{display:none}
+  .fest-mh{margin:4px 10px 6px;font:500 11px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:#8f9fd8}
+  .fest-menu button{display:flex;align-items:center;gap:10px;width:100%;padding:10px 12px;border:0;border-radius:12px;background:none;color:inherit;font:600 14.5px 'Plus Jakarta Sans',sans-serif;text-align:left;cursor:pointer}
+  .fest-menu button:hover,.fest-menu button:focus-visible{background:rgba(255,255,255,.08);outline:none}
+  .fest-menu button i{width:10px;height:10px;border-radius:50%;background:var(--c);box-shadow:0 0 8px var(--c)}
+  .fest-menu button[aria-checked=true]::after{content:'✓';margin-left:auto;color:#10CCF9}
+  .fest-toast{position:fixed;left:50%;top:92px;z-index:70;transform:translate(-50%,-12px);opacity:0;pointer-events:none;padding:12px 22px;border-radius:999px;background:rgba(12,17,64,.88);border:1px solid rgba(244,218,7,.5);color:#fff;font:700 16px 'Plus Jakarta Sans','Nirmala UI',sans-serif;box-shadow:0 18px 40px rgba(4,3,26,.5);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);transition:opacity .35s,transform .35s;white-space:nowrap}
+  .fest-toast.show{opacity:1;transform:translate(-50%,0)}
+  .fest-toast small{display:block;margin-top:3px;text-align:center;font:500 12.5px 'Plus Jakarta Sans',sans-serif;color:#F4DA07}
+  .snd.fest-nudge{animation:sndHint 1.2s ease-in-out 3;border-color:#F4DA07}
+  @media (prefers-reduced-motion:reduce){.snd.fest-nudge{animation:none}}
   .snd,.nav-r .btn{white-space:nowrap}
-  @media (max-width:1180px){.look{padding:0 4px}.look .look-t{display:none}}
+  @media (max-width:1180px){.look{padding:0 4px}.look .look-t{display:none}.fest-btn{width:42px;padding:0;justify-content:center}.fest-t{display:none}}
   .snd{display:inline-flex;align-items:center;gap:9px;height:42px;padding:0 16px 0 14px;border-radius:999px;border:1.5px solid color-mix(in srgb,currentColor 32%,transparent);background:transparent;color:inherit;font:600 14px/1 'Plus Jakarta Sans',sans-serif;cursor:pointer;transition:border-color .3s,background .3s}
   .snd:hover{border-color:color-mix(in srgb,currentColor 75%,transparent)}
   .snd:focus-visible{outline:2px solid #10ccf9;outline-offset:3px}
@@ -440,6 +460,10 @@
     .snd{height:38px;padding:0 12px}.snd .snd-t{display:none}
     /* phones: the switch is one round button showing the current style (camera = realistic, cube = classic) */
     .look{width:38px;height:38px;padding:0;justify-content:center}.look .look-t{display:none}
+    .fest-btn{width:38px;height:38px}
+    .fest-menu{left:0;right:auto}
+    .fest-toast{top:76px;font-size:14px;padding:10px 18px}
+    @media (max-width:430px){.logo .mark+span{display:none}}
     .look-tr{width:auto;height:auto;padding:0;background:none}.look-k{display:none}
     .look-i{width:18px;height:18px;opacity:1;color:inherit}
     .look[aria-checked="true"] .look-i-r,.look[aria-checked="false"] .look-i-c{color:inherit}

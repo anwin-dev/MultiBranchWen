@@ -19,6 +19,7 @@ import {
   nightEnvScene, wetRoughnessTex, buildStreaks, buildSkyExtras, buildCrowd, pavingTex, groundTex, packTex, PACKS, buildRain,
 } from './models.js';
 import { createSound } from './audio.js';
+import { buildFestival, FESTS } from './festival.js';
 
 export default async function init() {
 // Expose the globals exactly as the CDN <script> tags did (some code checks window.Lenis etc.)
@@ -673,6 +674,7 @@ const crowd = buildCrowd(scene, [
 /* monsoon rain over the "internet down" chapter: no rain inside the outlet, whose roof lifts away */
 const rain = buildRain(scene, { drops: lowPower ? 4000 : 11000, splashes: lowPower ? 120 : 280, mask: [-4.1, -1, -3.1, 4.1, 9, 3.1] });
 const FOG_RAIN = new THREE.Color(0x262c3a), SKY_FLASH = new THREE.Color(0x9aa6c8);
+let fwGlow = 0; const FW_COL = new THREE.Color();   // festival fireworks briefly light the sky and the city
 let flash = 0, nextBolt = 0, offWas = 0;
 
 /* ribbon outline (draw-on line on the ground) */
@@ -710,6 +712,7 @@ const SHOP_LOOK = {
   bakery: { name: 'BAKERY', wall: 0xf6ecc9, kind: 'cafe' },
 };
 const shopTexCache = {};
+const FEST_SHOPS = [];   // every shop, so festival night can dress it (including ones added later)
 function makeShop(type, w = 5, d = 4, h = 2.3) {
   const T = SHOP[type], L = SHOP_LOOK[type], g = new THREE.Group(), mats = [];
   const tx = shopTexCache[type] ||= { store: storeTex(type.length * 7, T.col, L.kind), sign: signTex(L.name, T.col), awn: awningTex(T.col) };
@@ -738,7 +741,7 @@ function makeShop(type, w = 5, d = 4, h = 2.3) {
   part(g, new THREE.BoxGeometry(.6, .7, .6), wallMat, w / 2 - .6, .16 + h + .35, -d / 2 + .6);
   const icon = new THREE.Sprite(new THREE.SpriteMaterial({ map: ICON[type], depthWrite: false }));
   icon.position.set(0, h + 1.8, 0); icon.scale.setScalar(.001); g.add(icon);
-  g.userData = { mats, icon, h, type };
+  g.userData = { mats, icon, h, type }; FEST_SHOPS.push(g);
   return g;
 }
 
@@ -806,6 +809,16 @@ const counters = [makeCounter(-2.3, sideScreenMat), makeCounter(0, heroScreenMat
 const heroCounter = counters[1];
 const cust1 = person(0xe0913a, { pants: 0x3a3f5a }); cust1.position.set(.15, .2, 2.05); cust1.rotation.y = Math.PI; outlet.add(cust1);
 const cust2 = person(0x1f8a6a, { long: true, pants: 0x6a2a4a }); cust2.position.set(-2.2, .2, 2.0); cust2.rotation.y = Math.PI; outlet.add(cust2);
+/* festival rush: extra shoppers queue at every counter while a festival is on */
+const rush = new THREE.Group(); rush.visible = false; outlet.add(rush);
+const fest = buildFestival(scene, {
+  outlet, shops: FEST_SHOPS, lowPower, reduce,
+  onBoom: b => { sound.cue('firework', b.dist, b.type); fwGlow = Math.min(.8, fwGlow + Math.min(1, 70 / b.dist) * .5); FW_COL.setHex(b.col); },
+  onLaunch: d => sound.cue('whistle', d),
+  onPattas: (offs, bigs, d) => sound.cue('pattas', offs, bigs, d),
+});
+[[2.42, 2.05, 0xd94f8a, 0x2a2f4a, true], [2.95, 2.27, 0x0e8aa8, 0x3a3f5a], [3.32, 2.46, 0xffffff, 0x51331f, true], [-1.68, 2.24, 0x2f9e44, 0x3a2a1a], [-1.26, 2.45, 0xf4b400, 0x1d2a4a, true], [.68, 2.24, 0x7b2fa8, 0x23263a], [1.1, 2.45, 0xe8401c, 0x30344a, true]]
+  .forEach(([x, z, shirt, pants, long], i) => { const p = person(shirt, { pants, long }); p.position.set(x, .2, z); p.rotation.y = Math.PI - .35 - (i % 2) * .12; rush.add(p); });
 /* a shopping basket beside the customer */
 {
   const bk = new THREE.Group(); bk.position.set(-2.5, .2, 1.85); outlet.add(bk);
@@ -1704,7 +1717,9 @@ function update(dt, now) {
   lamps.setLevel(city);
   if (look === 'real') crowd.update(Math.min(dt, .1), clamp01(ik * 1.3), S.rain);
   rain.update(time, camera, reduce ? 0 : rk, fl);
+  fest.update(time, camera, H); rush.visible = !!fest.kind;
   if (fl > 0) { hemi.intensity += fl * 2.4; skyU.mid.value.lerp(SKY_FLASH, fl * .5); }
+  if (fwGlow > .005) { hemi.intensity += fwGlow * .22; hemi.color.lerp(FW_COL, fwGlow * .25); skyU.mid.value.lerp(FW_COL, fwGlow * .1); fwGlow = Math.max(0, fwGlow - dt * 2.2); }
   skyX.update(Math.min(dt, .1), S.dusk);
   dockPoolMat.opacity = .55 * city; dockLampMat.color.setRGB(2.6, 2.5, 2.2).multiplyScalar(Math.max(.1, city));
   for (const [pr, pc] of PEOPLE) { if (pr.visible) animatePerson(pr, time); else animatePersonClassic(pc, time); }
@@ -1924,6 +1939,48 @@ LOOK_REAL.push(...crowd.meshes, ...skyX.objects);
     applyLook(look === 'real' ? 'classic' : 'real');
     try { localStorage.setItem(LOOK_KEY, look); } catch {}
   });
+}
+
+/* Festival night picker: Onam, Diwali, Christmas, New Year (or off). Saved per visitor; the default can be set on .fest in main.html */
+{
+  const box = document.querySelector('.fest');
+  if (box && has3D) {
+    box.hidden = false;
+    const btn = box.querySelector('.fest-btn'), menu = box.querySelector('.fest-menu'), items = [...menu.querySelectorAll('[data-f]')];
+    const toast = document.createElement('div'); toast.className = 'fest-toast'; toast.setAttribute('role', 'status'); document.body.appendChild(toast);
+    let tt = 0;
+    const setF = (k, announce) => {
+      fest.set(k); const F = FESTS[k];
+      items.forEach(it => it.setAttribute('aria-checked', String(it.dataset.f === (F ? k : 'off'))));
+      btn.classList.toggle('on', !!F); btn.setAttribute('aria-label', `Festival night: ${F ? F.name : 'off'}`);
+      btn.querySelector('.fest-t').textContent = F ? F.name : 'Festival';
+      root.dataset.fest = F ? k : '';
+      if (!announce) return;
+      try { localStorage.setItem('rt-fest', F ? k : 'off'); } catch {}
+      toast.textContent = F ? F.greet : 'Festival lights off';
+      const sndBtn = document.querySelector('.snd');
+      if (F && !sound.on) {   // the pattas need Sound on: say so, and point at the button
+        const hint = document.createElement('small'); hint.textContent = 'Turn on Sound to hear the pattas'; toast.appendChild(hint);
+        sndBtn?.classList.remove('fest-nudge'); void sndBtn?.offsetWidth; sndBtn?.classList.add('fest-nudge');
+      }
+      toast.classList.add('show');
+      clearTimeout(tt); tt = setTimeout(() => { toast.classList.remove('show'); sndBtn?.classList.remove('fest-nudge'); }, F && !sound.on ? 4200 : 2800);
+    };
+    const open = o => {
+      menu.hidden = !o; btn.setAttribute('aria-expanded', String(o));
+      if (o) (items.find(it => it.getAttribute('aria-checked') === 'true') || items[0]).focus({ preventScroll: true });
+    };
+    btn.addEventListener('click', () => open(menu.hidden));
+    items.forEach(it => it.addEventListener('click', () => { setF(it.dataset.f, true); open(false); btn.focus({ preventScroll: true }); }));
+    document.addEventListener('pointerdown', e => { if (!menu.hidden && !box.contains(e.target)) open(false); });
+    box.addEventListener('keydown', e => {
+      if (menu.hidden) return;
+      if (e.key === 'Escape') { open(false); btn.focus({ preventScroll: true }); }
+      else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); const i = items.indexOf(document.activeElement); items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1) + items.length) % items.length].focus({ preventScroll: true }); }
+    });
+    let saved = null; try { saved = localStorage.getItem('rt-fest'); } catch {}
+    setF(saved || box.dataset.default || 'off', false);
+  }
 }
 
 /* adaptive quality: if frames are slow on this device, drop bloom, then shadows */

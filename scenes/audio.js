@@ -107,6 +107,47 @@ export function createSound({ button }) {
     g.gain.exponentialRampToValueAtTime(.0001, t0 + dur);
     s.connect(f).connect(g).connect(sfx); s.start(t0, Math.random()); s.stop(t0 + dur + .05);
   }
+  /* ---------- fireworks: sharp transients through an outdoor reverb and a slap echo off the buildings ---------- */
+  let fwBus = null, whiteBuf = null;
+  const fall = d => Math.max(.3, Math.min(1, 55 / Math.max(1, d)));
+  function fwInit() {
+    if (fwBus) return;
+    const sr = ctx.sampleRate;
+    whiteBuf = ctx.createBuffer(1, sr * 2, sr); const w = whiteBuf.getChannelData(0); for (let i = 0; i < w.length; i++) w[i] = Math.random() * 2 - 1;
+    const len = Math.floor(sr * 2.6), ir = ctx.createBuffer(2, len, sr);
+    for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3.4) * Math.min(1, i / (sr * .015)); }
+    const verb = ctx.createConvolver(); verb.buffer = ir;
+    const vlp = ctx.createBiquadFilter(); vlp.type = 'lowpass'; vlp.frequency.value = 3200;
+    const vg = ctx.createGain(); vg.gain.value = .5;
+    const dry = ctx.createGain(); dry.gain.value = .85;
+    const echo = ctx.createDelay(1.5); echo.delayTime.value = .42;
+    const efb = ctx.createGain(); efb.gain.value = .28;
+    const elp = ctx.createBiquadFilter(); elp.type = 'lowpass'; elp.frequency.value = 1600;
+    const eg = ctx.createGain(); eg.gain.value = .32;
+    fwBus = ctx.createGain(); fwBus.gain.value = 1;
+    fwBus.connect(dry).connect(sfx);
+    fwBus.connect(vlp).connect(verb).connect(vg).connect(sfx);
+    fwBus.connect(echo); echo.connect(elp).connect(eg).connect(sfx); elp.connect(efb).connect(echo);
+  }
+  function pan(v) { if (!ctx.createStereoPanner) return fwBus; const p = ctx.createStereoPanner(); p.pan.value = Math.max(-1, Math.min(1, v)); p.connect(fwBus); return p; }
+  // a burst of white noise with an instant attack: the building block of every bang, pop and crackle
+  function hit(t, dur, { type = 'highpass', freq = 1000, q = .7, gain = .3, pan: pv = 0 } = {}) {
+    const s = ctx.createBufferSource(); s.buffer = whiteBuf;
+    const f = ctx.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = q;
+    const g = ctx.createGain(); g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(.0001, t + dur);
+    s.connect(f).connect(g).connect(pan(pv)); s.start(t, Math.random() * 1.5); s.stop(t + dur + .02);
+  }
+  // the low boom you feel more than hear
+  function thump(t, gain, pv = 0) {
+    const o = ctx.createOscillator(), g = ctx.createGain(); o.type = 'sine';
+    o.frequency.setValueAtTime(95, t); o.frequency.exponentialRampToValueAtTime(34, t + .5);
+    g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(.0001, t + .7);
+    o.connect(g).connect(pan(pv)); o.start(t); o.stop(t + .75);
+    const s = ctx.createBufferSource(); s.buffer = noiseBuf;
+    const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 220;
+    const ng = ctx.createGain(); ng.gain.setValueAtTime(gain * 1.2, t); ng.gain.exponentialRampToValueAtTime(.0001, t + 1.1);
+    s.connect(f).connect(ng).connect(pan(pv)); s.start(t, Math.random()); s.stop(t + 1.15);
+  }
   function bell(f, t0, gain = .18) {             // small struck bell: a few inharmonic partials
     [[1, 1], [2.76, .5], [5.4, .25], [8.93, .12]].forEach(([m, a]) => tone(f * m, t0, 1.6 / Math.sqrt(m), { gain: gain * a, attack: .002 }));
   }
@@ -123,6 +164,31 @@ export function createSound({ button }) {
   const FX = {
     whoosh: () => { const t = ctx.currentTime; noise(t, .55, { freq: 300, sweep: 2400, q: 1.2, gain: .09 }); },
     beep: () => { const t = ctx.currentTime; tone(2350, t, .09, { type: 'square', gain: .05 }); },
+    // festival pattas: see the "fireworks" section below for the voices
+    whistle: (dist = 80) => { fwInit(); const t = ctx.currentTime, f = 900 + Math.random() * 500, g = .07 * fall(dist); const o = ctx.createOscillator(), og = ctx.createGain(), lfo = ctx.createOscillator(), lg = ctx.createGain(); o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(f * 2.6, t + 1.15); lfo.frequency.value = 23; lg.gain.value = f * .02; lfo.connect(lg).connect(o.frequency); og.gain.setValueAtTime(0, t); og.gain.linearRampToValueAtTime(g, t + .15); og.gain.setValueAtTime(g, t + .95); og.gain.exponentialRampToValueAtTime(.0001, t + 1.2); o.connect(og).connect(pan(Math.random() * 1.2 - .6)); o.start(t); lfo.start(t); o.stop(t + 1.25); lfo.stop(t + 1.25); hit(t, 1.1, { type: 'bandpass', freq: 3000, q: 3, gain: g * .5 }); },
+    firework: (dist = 80, type = 0) => {
+      fwInit();
+      const t = ctx.currentTime + Math.min(.45, dist / 343), k = fall(dist), p = Math.random() * 1.4 - .7;
+      hit(t, .018, { type: 'highpass', freq: 400, gain: 1.1 * k, pan: p });                          // the crack
+      hit(t, .45, { type: 'lowpass', freq: 1100, gain: .55 * k, pan: p });                           // the body
+      thump(t, .75 * k, p);                                                                          // the boom
+      const crackle = type === 4 ? 70 : type === 1 || type === 2 ? 34 : type === 5 ? 18 : 10;
+      for (let i = 0; i < crackle; i++) {
+        const tt = t + .35 + Math.random() * (type === 2 ? 2.4 : 1.4);
+        hit(tt, .004 + Math.random() * .006, { type: 'highpass', freq: 2500 + Math.random() * 4500, gain: (.12 + Math.random() * .2) * k, pan: p + (Math.random() - .5) * .6 });
+      }
+    },
+    // a string of ground crackers (maala padakkam): sharp pops timed with the sparks on screen
+    pattas: (offs = [], bigs = [], dist = 30) => {
+      fwInit();
+      const t0 = ctx.currentTime + Math.min(.25, dist / 343), k = Math.min(1, fall(dist) * 1.4), p = Math.random() * 1.2 - .6;
+      offs.forEach((o, i) => {
+        const tt = t0 + o, big = bigs[i];
+        hit(tt, big ? .02 : .008, { type: 'highpass', freq: big ? 300 : 900, gain: (big ? 1.1 : .55 + Math.random() * .3) * k, pan: p + (Math.random() - .5) * .3 });
+        hit(tt, big ? .22 : .07, { type: 'lowpass', freq: big ? 900 : 1600, gain: (big ? .5 : .22) * k, pan: p });
+        if (big) thump(tt, .45 * k, p);
+      });
+    },
     screen: () => { const t = ctx.currentTime; tone(520, t, .25, { gain: .08, to: 1040 }); },
     qr: () => { const t = ctx.currentTime; tone(880, t, .18, { gain: .08 }); tone(1320, t + .09, .22, { gain: .07 }); },
     // customer's phone camera locks on to the QR
@@ -352,6 +418,6 @@ export function createSound({ button }) {
   // quiet the narrator, e.g. while the visitor talks to the assistant
   function hush() { if (ctx && voSrc) stopVo(.25); }
 
-  const cue = name => { if (on && FX[name]) q(name); };
+  const cue = (name, ...a) => { if (on && FX[name]) q(name, ...a); };
   return { update, setChapter, enable, disable, hush, thunder, cue, get on() { return on; } };
 }
