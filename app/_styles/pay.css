@@ -1,0 +1,39 @@
+/* /pay/<id>: the customer's side of the demo till QR (UPI chapter) */
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%}
+body{
+  min-height:100dvh;background:radial-gradient(120% 70% at 50% 0%,#20136F 0%,#0b0930 62%);
+  color:#fff;font-family:'Plus Jakarta Sans',system-ui,sans-serif;-webkit-font-smoothing:antialiased;
+}
+.pay{max-width:440px;margin:0 auto;padding:18px 18px 32px;display:flex;flex-direction:column;gap:16px;min-height:100dvh}
+.pay-demo{margin:0;padding:12px 14px;border-radius:16px;background:#F4DA07;color:#1a1500;display:flex;flex-direction:column;gap:2px}
+.pay-demo b{font-size:16px;font-weight:800}
+.pay-demo small{font:500 12px 'JetBrains Mono',monospace;letter-spacing:.06em;text-transform:uppercase;opacity:.75}
+
+.pay-card{background:#fff;color:#2C4155;border-radius:26px;padding:22px 20px 26px;box-shadow:0 24px 60px rgba(4,3,26,.5);text-align:center}
+.pay-shop{display:flex;align-items:center;gap:12px;text-align:left;padding-bottom:16px;border-bottom:1px solid #EEF7FE}
+.pay-av{width:44px;height:44px;border-radius:14px;display:grid;place-items:center;background:#4264D6;color:#fff;font-weight:800;font-size:16px;flex:none}
+.pay-shop b{display:block;font-size:16px;color:#20136F}
+.pay-shop small{font-size:13px;color:#6B7280}
+.pay-amt{margin:22px 0 2px;font-size:48px;font-weight:800;color:#20136F;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.pay-sub{margin:0;font-size:14px;color:#6B7280}
+
+.pay-state{margin-top:22px;padding:20px 14px 4px;border-top:1px dashed #d7e3f3}
+.pay-state h1{margin:12px 0 6px;font-size:22px;font-weight:800;color:#20136F}
+.pay-state p{margin:0;font-size:15px;line-height:1.5;color:#2C4155}
+.pay-icon{display:inline-grid;place-items:center;width:64px;height:64px}
+.pay-icon svg{width:64px;height:64px;fill:none;stroke-width:4;stroke-linecap:round;stroke-linejoin:round}
+.pay-icon circle{fill:#6B7280;stroke:none}
+.pay-icon path{stroke:#fff}
+.is-paid .pay-icon circle{fill:#0BAA16}
+.is-paid .pay-icon svg{animation:pay-pop .45s cubic-bezier(.2,1.4,.4,1) both}
+.is-paid .pay-state h1{color:#0BAA16}
+.pay-spin{width:52px;height:52px;border-radius:50%;border:5px solid #EEF7FE;border-top-color:#4264D6;animation:pay-rot .8s linear infinite}
+
+.pay-foot{margin:0;font-size:13.5px;line-height:1.55;color:#c9d4ff;text-align:center}
+.pay-back{align-self:center;margin-top:auto;padding:12px 20px;border-radius:999px;background:rgba(255,255,255,.1);color:#fff;text-decoration:none;font-weight:700;font-size:14px}
+.pay-back:focus-visible{outline:2px solid #10CCF9;outline-offset:3px}
+
+@keyframes pay-rot{to{transform:rotate(360deg)}}
+@keyframes pay-pop{from{transform:scale(.4);opacity:0}}
+@media (prefers-reduced-motion:reduce){.pay-spin,.is-paid .pay-icon svg{animation:none}}

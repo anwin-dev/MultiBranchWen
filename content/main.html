@@ -28,6 +28,11 @@
         <p class="kicker"><b>01</b>OUTLET Counter</p>
         <h2>It starts with one counter.</h2>
         <p>Fast billing that never waits. Scan, search and bill in seconds, from a local copy of the shelf on every till.</p>
+        <div class="scan-try" hidden>
+          <p class="ask-h"><span class="ask-dot" aria-hidden="true"></span>Try it yourself</p>
+          <button class="scan-go" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V4h3M18 4h3v3M21 17v3h-3M6 20H3v-3M7 8v8M10 8v8M13 8v8M16 8v8"/></svg>Try scanning</button>
+          <p class="scan-st" aria-live="polite">Grab any packet at home and scan its barcode with your camera. It works right here in the browser, no app needed.</p>
+        </div>
       </div></div>
     </section>
 
@@ -37,6 +42,19 @@
         <h2>UPI in one scan.</h2>
         <p>Customers pay by UPI. The money goes straight to your own Razorpay account, and the bill marks itself paid.</p>
         <p class="note">Each QR closes by itself after 10 minutes by default.</p>
+        <div class="paytry" hidden>
+          <p class="ask-h"><span class="ask-dot" aria-hidden="true"></span>Try it with your phone</p>
+          <button class="pt-go" type="button">Pay this bill with your phone</button>
+          <div class="pt-wait" hidden>
+            <div class="pt-qr" role="img" aria-label="QR code that opens the demo payment page"></div>
+            <div class="pt-side">
+              <b class="pt-time">QR closes in 10:00</b>
+              <a class="pt-open" href="#c2" target="_blank" rel="noopener">On this phone? Open what the customer sees</a>
+              <button class="pt-x" type="button">Cancel</button>
+            </div>
+          </div>
+          <p class="pt-st" aria-live="polite">Scan the till’s QR with your phone camera. A demo page on this site opens, and no money moves.</p>
+        </div>
       </div></div>
     </section>
 
@@ -480,6 +498,19 @@
     <div class="mq"><span>Grocery<b>✦</b>Supermarket<b>✦</b>Pharmacy<b>✦</b>Bakery<b>✦</b>Restaurant &amp; cafe<b>✦</b>Fashion<b>✦</b>Footwear<b>✦</b></span><span>Grocery<b>✦</b>Supermarket<b>✦</b>Pharmacy<b>✦</b>Bakery<b>✦</b>Restaurant &amp; cafe<b>✦</b>Fashion<b>✦</b>Footwear<b>✦</b></span></div>
     <div class="mq mq2"><span>Electronics<b>✦</b>Mobiles<b>✦</b>Hardware<b>✦</b>Stationery<b>✦</b>Cosmetics<b>✦</b>Jewellery<b>✦</b>Furniture<b>✦</b>General stores<b>✦</b></span><span>Electronics<b>✦</b>Mobiles<b>✦</b>Hardware<b>✦</b>Stationery<b>✦</b>Cosmetics<b>✦</b>Jewellery<b>✦</b>Furniture<b>✦</b>General stores<b>✦</b></span></div>
   </div>
+  <dialog class="scanner" aria-labelledby="scan-t">
+    <div class="sc-head">
+      <h3 id="scan-t">Scan a barcode</h3>
+      <button class="sc-x" type="button" aria-label="Close the scanner"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+    <div class="sc-view"><video muted playsinline autoplay></video><div class="sc-frame" aria-hidden="true"><i></i></div></div>
+    <p class="sc-st" aria-live="polite">Starting the camera…</p>
+    <form class="sc-type">
+      <label for="sc-code">No camera? Type the number under the barcode</label>
+      <div class="sc-row"><input id="sc-code" name="code" inputmode="numeric" autocomplete="off" maxlength="14" placeholder="8 to 13 digits"><button type="submit">Add to bill</button></div>
+    </form>
+    <p class="sc-note">The camera picture stays on your device. Only the barcode number is looked up on Open Food Facts to find the product’s name. Prices on this demo bill are samples.</p>
+  </dialog>
 </main>
 
 <footer data-nav="paper">

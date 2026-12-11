@@ -6,6 +6,7 @@ import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import Lenis from 'lenis';
 import * as THREE from 'three';
+import qrcode from 'qrcode-generator';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -160,7 +161,20 @@ function makeWinTex() {
 }
 const winTex = makeWinTex();
 
-function drawQR(x, ox, oy, size, seed = 3) {
+/* the real QR for the "pay with your phone" demo (UPI chapter); while it is null the till shows a decorative pattern */
+const PAYQR = { id: '', m: null };
+function drawQR(x, ox, oy, size, seed = 3, real = true) {
+  const q = real && PAYQR.m;
+  if (q) {
+    const n = q.length, m = size / n, at = Math.round;
+    x.fillStyle = '#fff'; x.fillRect(at(ox - 2 * m), at(oy - 2 * m), at(size + 4 * m), at(size + 4 * m));
+    x.fillStyle = '#0b0d2a';
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) if (q[j][i]) {
+      const x0 = at(ox + i * m), y0 = at(oy + j * m);
+      x.fillRect(x0, y0, at(ox + (i + 1) * m) - x0, at(oy + (j + 1) * m) - y0);
+    }
+    return;
+  }
   const r = mulberry32(seed), n = 25, m = size / n;
   x.fillStyle = '#fff'; x.fillRect(ox - m, oy - m, size + 2 * m, size + 2 * m);
   x.fillStyle = '#0b0d2a';
@@ -215,6 +229,10 @@ const ICON = {}; for (const k in SHOP) ICON[k] = iconTex(SHOP[k].icon, SHOP[k].c
 /* the hero till screen */
 const ITEMS = [['Basmati Rice 5 kg', 640], ['Sunflower Oil 1 L', 155], ['Toor Dal 1 kg', 165], ['Tea Powder 500 g', 260], ['Sugar 1 kg', 48]];
 const TOTAL = 1268;
+/* items the visitor scanned with their own camera (chapter 1) join the sample bill */
+const SCANNED = [];
+const billTotal = () => TOTAL + SCANNED.reduce((a, r) => a + r[1], 0);
+const fitText = (x, s, w) => { if (x.measureText(s).width <= w) return s; while (s.length > 1 && x.measureText(s + '…').width > w) s = s.slice(0, -1); return s.trimEnd() + '…'; };
 const [tc, tx] = cvs(620, 400); const tillTex = tex(tc);
 let tillKey = '';
 function pill(x, text, right, y, bg, fg) {
@@ -222,7 +240,7 @@ function pill(x, text, right, y, bg, fg) {
   x.fillStyle = bg; rr(x, right - w, y, w, 30, 15); x.fill(); x.fillStyle = fg; x.fillText(text, right - w + 14, y + 21);
 }
 function drawTill(mode, n = 0, q = 0) {
-  const key = mode + '|' + n + '|' + q; if (key === tillKey) return; tillKey = key;
+  const key = mode + '|' + n + '|' + q + '|' + SCANNED.length + '|' + PAYQR.id; if (key === tillKey) return; tillKey = key;
   const x = tx, Wd = 620, Hd = 400;
   x.fillStyle = '#0d1134'; x.fillRect(0, 0, Wd, Hd);
   if (mode !== 'off') {
@@ -232,13 +250,18 @@ function drawTill(mode, n = 0, q = 0) {
     const off = mode === 'offline';
     pill(x, off ? '● Offline' : '● Online', Wd - 16, 12, off ? '#E90018' : '#0BAA16', '#fff');
     if (mode === 'bill' || off) {
-      let sum = 0;
-      for (let i = 0; i < n; i++) {
-        const [nm, a] = ITEMS[i], y = 94 + i * 42; sum += a;
-        x.fillStyle = '#e8eeff'; x.font = F(600, 19); x.fillText(nm, 24, y);
+      // the sample bill, then anything the visitor scanned; only the last five rows fit on the screen
+      const rows = n >= ITEMS.length && SCANNED.length ? [...ITEMS, ...SCANNED] : ITEMS.slice(0, n);
+      const shown = rows.slice(-5), hid = rows.length - shown.length, newest = rows.length > ITEMS.length ? rows.length - 1 : -1;
+      const sum = rows.reduce((a, r) => a + r[1], 0);
+      if (hid) { x.fillStyle = 'rgba(255,255,255,.5)'; x.font = FM(13); x.fillText(`+ ${hid} more above`, 24, 74); }
+      shown.forEach(([nm, a], i) => {
+        const y = 94 + i * 42, isNew = hid + i === newest;
+        if (isNew) { x.fillStyle = 'rgba(16,204,249,.18)'; x.fillRect(12, y - 28, Wd - 24, 40); x.fillStyle = '#10CCF9'; x.fillRect(12, y - 28, 5, 40); }
+        x.fillStyle = isNew ? '#fff' : '#e8eeff'; x.font = F(600, 19); x.fillText(fitText(x, nm, Wd - 190), 24, y);
         x.font = FM(18); x.textAlign = 'right'; x.fillText(inr(a), Wd - 24, y); x.textAlign = 'left';
         x.fillStyle = 'rgba(255,255,255,.08)'; x.fillRect(24, y + 14, Wd - 48, 1);
-      }
+      });
       x.fillStyle = '#141a4a'; x.fillRect(0, Hd - 74, Wd, 74);
       x.fillStyle = '#9fb2ff'; x.font = F(600, 18); x.fillText(off ? 'Saved on this computer' : 'Total', 24, Hd - 30);
       x.fillStyle = '#fff'; x.font = F(800, 34); x.textAlign = 'right'; x.fillText(inr(sum), Wd - 24, Hd - 24); x.textAlign = 'left';
@@ -248,14 +271,14 @@ function drawTill(mode, n = 0, q = 0) {
       }
     } else if (mode === 'qr') {
       x.fillStyle = '#9fb2ff'; x.font = F(600, 20); x.fillText('Pay by UPI', 28, 112);
-      x.fillStyle = '#fff'; x.font = F(800, 54); x.fillText(inr(TOTAL), 28, 176);
+      x.fillStyle = '#fff'; x.font = F(800, 54); x.fillText(inr(billTotal()), 28, 176);
       x.fillStyle = 'rgba(255,255,255,.7)'; x.font = F(500, 17); x.fillText('Scan with any UPI app', 28, 216);
       x.fillStyle = '#F4DA07'; x.font = FM(15); x.fillText('QR closes in 10:00', 28, 252);
       drawQR(x, 360, 86, 226, 5);
     } else {
       x.fillStyle = '#0BAA16'; x.beginPath(); x.arc(Wd / 2, 168, 62, 0, 7); x.fill(); tick(x, Wd / 2, 168, 64, '#fff', 12);
       x.fillStyle = '#fff'; x.font = F(800, 30); x.textAlign = 'center';
-      x.fillText(mode === 'paid' ? 'Paid · ' + inr(TOTAL) : 'All bills uploaded', Wd / 2, 280);
+      x.fillText(mode === 'paid' ? 'Paid · ' + inr(billTotal()) : 'All bills uploaded', Wd / 2, 280);
       x.fillStyle = 'rgba(255,255,255,.7)'; x.font = F(500, 18);
       x.fillText(mode === 'paid' ? 'Bill marked paid by itself' : 'In order, with original date and price', Wd / 2, 316); x.textAlign = 'left';
     }
@@ -274,30 +297,34 @@ const smallTillTex = (() => {
 })();
 
 /* QR card that rises out of the till */
-const qrTex = (() => {
-  const [c, x] = cvs(340, 420); x.fillStyle = '#fff'; rr(x, 0, 0, 340, 420, 26); x.fill();
+const [qcv, qcx] = cvs(340, 420); const qrTex = tex(qcv); let qrKey = '';
+function drawQrCard() {
+  const key = PAYQR.id + '|' + billTotal(); if (key === qrKey) return; qrKey = key;
+  const x = qcx; x.clearRect(0, 0, 340, 420);
+  x.fillStyle = '#fff'; rr(x, 0, 0, 340, 420, 26); x.fill();
   x.fillStyle = '#20136F'; x.font = F(800, 26); x.textAlign = 'center'; x.fillText('Pay by UPI', 170, 46);
   drawQR(x, 50, 70, 240, 5);
-  x.fillStyle = '#20136F'; x.font = F(800, 40); x.fillText(inr(TOTAL), 170, 382);
-  return tex(c);
-})();
+  x.fillStyle = '#20136F'; x.font = F(800, 40); x.fillText(inr(billTotal()), 170, 382); x.textAlign = 'left';
+  qrTex.needsUpdate = true;
+}
+drawQrCard();
 
 /* the customer's phone */
 const [pc, px] = cvs(200, 420); const custTex = tex(pc); let custKey = '';
 function drawCust(mode) {
-  if (mode === custKey) return; custKey = mode;
+  const ck = mode + '|' + billTotal(); if (ck === custKey) return; custKey = ck;
   const x = px; x.clearRect(0, 0, 200, 420);
   if (mode === 'scan') {
     x.fillStyle = '#10122e'; x.fillRect(0, 0, 200, 420);
     x.fillStyle = '#fff'; x.font = F(700, 17); x.textAlign = 'center'; x.fillText('Scan & pay', 100, 50);
     x.strokeStyle = '#10CCF9'; x.lineWidth = 5; const s = 130, o = 35, y0 = 120, L = 28;
     [[o, y0, 1, 1], [o + s, y0, -1, 1], [o, y0 + s, 1, -1], [o + s, y0 + s, -1, -1]].forEach(([a, b, dx, dy]) => { x.beginPath(); x.moveTo(a, b + dy * L); x.lineTo(a, b); x.lineTo(a + dx * L, b); x.stroke(); });
-    x.globalAlpha = .35; drawQR(x, 52, 137, 96, 5); x.globalAlpha = 1;
+    x.globalAlpha = .35; drawQR(x, 52, 137, 96, 5, false); x.globalAlpha = 1;
     x.fillStyle = 'rgba(255,255,255,.6)'; x.font = F(500, 14); x.fillText('Point at the QR', 100, 310);
   } else {
     x.fillStyle = '#0BAA16'; x.fillRect(0, 0, 200, 420);
     x.fillStyle = '#fff'; x.beginPath(); x.arc(100, 160, 46, 0, 7); x.fill(); tick(x, 100, 160, 46, '#0BAA16', 9);
-    x.fillStyle = '#fff'; x.font = F(800, 30); x.textAlign = 'center'; x.fillText(inr(TOTAL), 100, 262);
+    x.fillStyle = '#fff'; x.font = F(800, 30); x.textAlign = 'center'; x.fillText(inr(billTotal()), 100, 262);
     x.font = F(600, 16); x.fillText('Paid', 100, 292);
   }
   x.textAlign = 'left'; custTex.needsUpdate = true;
@@ -1888,6 +1915,248 @@ if (rsEl && has3D) {
   ui();
 }
 
+/* 01 "Try scanning": the visitor's own camera reads a real barcode and the item lands on the 3D bill.
+   The camera picture never leaves the device. Only the number is sent to Open Food Facts for a product name;
+   the price is a sample, worked out from the number. */
+const SCAN = { flash: 0, lab: 0 };
+const scanLab = label(`${IC.check}<span class="sv">Scanned</span>`, 'ok', V(-.12, 2.08, 1.04), () => SCAN.lab);
+{
+  const box = document.querySelector('.scan-try'), dlg = document.querySelector('dialog.scanner');
+  if (box && dlg && has3D) {
+    box.hidden = false;
+    const go = box.querySelector('.scan-go'), st = box.querySelector('.scan-st');
+    const video = dlg.querySelector('video'), dst = dlg.querySelector('.sc-st'), form = dlg.querySelector('.sc-type'), input = form.querySelector('input');
+    const FORMATS = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'itf'];
+    const ZX_WASM = '/vendor/zxing_reader-3.1.9.wasm';
+    let stream = null, det = null, live = false, last = '', same = 0, busy = false;
+
+    // the browser's own reader where there is one (Chrome on Android, Mac), otherwise a small wasm reader (iPhone, Windows)
+    async function detector() {
+      if (det) return det;
+      if ('BarcodeDetector' in window) {
+        try {
+          const ok = await window.BarcodeDetector.getSupportedFormats();
+          const f = FORMATS.filter(x => ok.includes(x));
+          if (f.length) return (det = new window.BarcodeDetector({ formats: f }));
+        } catch {}
+      }
+      const m = await import('barcode-detector/ponyfill');
+      m.setZXingModuleOverrides({ locateFile: (p, pre) => (p.endsWith('.wasm') ? ZX_WASM : pre + p) });
+      return (det = new m.BarcodeDetector({ formats: FORMATS }));
+    }
+    SCAN.detector = detector;
+
+    function stopCam() {
+      live = false;
+      if (stream) stream.getTracks().forEach(t => t.stop());
+      stream = null; video.srcObject = null;
+    }
+    function noCam(msg) {
+      stopCam(); dlg.classList.add('no-cam');
+      dst.textContent = msg + ' Type the number under the barcode instead.';
+      input.focus();
+    }
+    async function open() {
+      dlg.classList.remove('no-cam', 'is-busy'); input.value = ''; last = ''; same = 0;
+      dst.textContent = 'Starting the camera…';
+      if (!dlg.open) dlg.showModal();
+      window.lenis?.stop();
+      if (!navigator.mediaDevices?.getUserMedia) return noCam(window.isSecureContext ? 'This browser can’t open the camera.' : 'The camera only opens on a secure (https) page.');
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } });
+      } catch (e) {
+        return noCam(e && e.name === 'NotAllowedError' ? 'The camera permission is off.' : 'No camera was found.');
+      }
+      if (!dlg.open) return stopCam();
+      video.srcObject = stream;
+      try { await video.play(); } catch {}
+      dst.textContent = 'Point the camera at the barcode on any packet.';
+      live = true;
+      detector().then(loop, () => noCam('The barcode reader could not load.'));
+    }
+    async function loop() {
+      if (!live) return;
+      if (video.readyState >= 2 && !busy) {
+        busy = true;
+        try {
+          const r = await det.detect(video);
+          const b = r.find(c => /^\d{6,14}$/.test(c.rawValue)) || r[0];
+          // two matching reads in a row, so a blurry frame can't add the wrong item
+          if (b && b.rawValue) { same = b.rawValue === last ? same + 1 : 1; last = b.rawValue; if (same >= 2) { busy = false; return found(b.rawValue); } }
+        } catch {}
+        busy = false;
+      }
+      setTimeout(loop, 90);
+    }
+    async function lookup(code) {
+      if (!/^\d{8,14}$/.test(code)) return null;
+      const ac = new AbortController(), t = setTimeout(() => ac.abort(), 3500);
+      try {
+        const r = await fetch(`https://world.openfoodfacts.org/api/v2/product/${code}.json?fields=product_name,product_name_en,brands,quantity`, { signal: ac.signal });
+        if (!r.ok) return null;
+        const j = await r.json(), p = j && j.status === 1 && j.product;
+        let nm = p ? String(p.product_name_en || p.product_name || '').replace(/\s+/g, ' ').trim() : '';
+        if (!nm) return null;
+        const br = String(p.brands || '').split(',')[0].trim(), qty = String(p.quantity || '').trim(), low = nm.toLowerCase();
+        if (br && !low.includes(br.toLowerCase())) nm = br + ' ' + nm;
+        if (qty && !low.includes(qty.toLowerCase()) && nm.length + qty.length < 34) nm += ' ' + qty;
+        return nm;
+      } catch { return null; } finally { clearTimeout(t); }
+    }
+    // a steady made-up price, ₹20 to ₹380, so the same packet always costs the same
+    const samplePrice = code => { let h = 7; for (const ch of code) h = (h * 31 + ch.charCodeAt(0)) % 9973; return 20 + (h % 37) * 10; };
+
+    async function found(code) {
+      stopCam(); dlg.classList.add('is-busy');
+      navigator.vibrate?.(60); sound.cue('beep');
+      dst.textContent = `Got ${code}. Looking up the product…`;
+      const name = await lookup(code);
+      if (dlg.open) dlg.close();
+      add(code, name);
+    }
+    function add(code, name) {
+      const nm = name || 'Barcode ' + code, price = samplePrice(code);
+      SCANNED.push([nm, price, code]); if (SCANNED.length > 6) SCANNED.shift();
+      SCAN.flash = 1;
+      scanLab.el.querySelector('.sv').textContent = 'Scanned · ' + nm;
+      gsap.timeline().to(SCAN, { lab: 1, duration: .3 }).to(SCAN, { lab: 0, duration: .4 }, '+=4');
+      st.textContent = `${name ? nm : 'Your item (we couldn’t find its name, so the bill shows the barcode)'} is on the bill at a sample price of ${inr(price)}. New total: ${inr(billTotal())}.`;
+      go.lastChild.textContent = 'Scan another';
+      // make sure the till is in view
+      const y = REST[1] * uPx(); if (Math.abs(scrollY - y) > innerHeight * .04) scrollToY(y, .9);
+    }
+    SCAN.add = add;
+
+    go.addEventListener('click', open);
+    dlg.querySelector('.sc-x').addEventListener('click', () => dlg.close());
+    dlg.addEventListener('close', () => { stopCam(); window.lenis?.start(); });
+    form.addEventListener('submit', e => {
+      e.preventDefault();
+      const code = input.value.replace(/\D/g, '');
+      if (code.length < 6 || code.length > 14) { dst.textContent = 'A barcode number has 8 to 13 digits. Check it and try again.'; input.focus(); return; }
+      found(code);
+    });
+  }
+}
+
+/* 02 "Pay with your phone": a real QR that opens a demo page on this site. When the phone opens it, the 3D bill
+   marks itself paid. Nothing is charged: the page is not a payment and no UPI app or account is involved. */
+const PAY_KEYS = ['qr', 'phone', 'paid', 'coin', 'vault', 'labPaid', 'labVault'];
+const PAY = { active: false, k: 0, vals: {}, snap: {}, away: null };
+const PAY_L = V();
+{
+  const box = document.querySelector('.paytry');
+  if (box && has3D) {
+    box.hidden = false;
+    const sec = box.closest('.ch'), go = box.querySelector('.pt-go'), wait = box.querySelector('.pt-wait'), qrEl = box.querySelector('.pt-qr');
+    const st = box.querySelector('.pt-st'), timeEl = box.querySelector('.pt-time'), openA = box.querySelector('.pt-open'), cancel = box.querySelector('.pt-x');
+    const T = d => (reduce ? 0 : d), GO = go.textContent, ST = st.textContent;
+    let phase = 'idle', id = '', closesAt = 0, tStart = 0, y0 = 0, t0 = 0, timer = 0, pollT = 0, tl = null;
+
+    const matrix = url => {
+      const q = qrcode(0, 'M'); q.addData(url); q.make();
+      const n = q.getModuleCount();
+      return Array.from({ length: n }, (_, r) => Array.from({ length: n }, (_, c) => q.isDark(r, c)));
+    };
+    const svgQR = m => {
+      const n = m.length, z = 2; let d = '';
+      m.forEach((row, y) => row.forEach((on, x) => { if (on) d += `M${x + z} ${y + z}h1v1h-1z`; }));
+      return `<svg viewBox="0 0 ${n + 2 * z} ${n + 2 * z}" shape-rendering="crispEdges" aria-hidden="true"><rect width="100%" height="100%" fill="#fff"/><path d="${d}" fill="#0b0d2a"/></svg>`;
+    };
+    const redraw = () => { tillKey = ''; };
+
+    function hold() {
+      if (!PAY.active) { PAY.vals = {}; for (const k of PAY_KEYS) PAY.vals[k] = S[k]; PAY.active = true; }
+      tl?.kill();
+      // the bill waits at "Pay by UPI": QR up, the customer's phone out, nothing paid yet
+      Object.assign(PAY.vals, { paid: 0, coin: 0, vault: 0, labPaid: 0, labVault: 0 });
+      gsap.to(PAY.vals, { qr: 1, phone: 1, duration: T(.6), ease: 'power2.out', overwrite: true });
+      gsap.to(PAY, { k: 1, duration: T(1.1), ease: 'power2.inOut', overwrite: true });
+    }
+    function release(d) {
+      if (!PAY.active) return;
+      tl?.kill(); tl = null;
+      const done = () => { PAY.active = false; PAY.k = 0; PAYQR.m = null; PAYQR.id = ''; redraw(); };
+      if (!d) { gsap.killTweensOf(PAY); gsap.killTweensOf(PAY.vals); return done(); }
+      gsap.to(PAY, { k: 0, duration: d, ease: 'power2.inOut', overwrite: true });
+      gsap.to(PAY.vals, { ...PAY.snap, duration: d, overwrite: true, onComplete: done });
+    }
+    function reset(msg, d = .5) {
+      clearInterval(timer); clearTimeout(pollT);
+      if (id && phase === 'wait') fetch('/api/pay/' + id, { method: 'DELETE', keepalive: true }).catch(() => {});
+      phase = 'idle'; id = '';
+      box.classList.remove('is-wait', 'is-paid'); sec.classList.remove('pt-on');
+      wait.hidden = true; go.hidden = false; go.disabled = false;
+      st.textContent = msg || ST;
+      release(T(d));
+    }
+    function tick() {
+      const left = Math.max(0, closesAt - Date.now()), m = Math.floor(left / 60000), s = Math.floor(left / 1000) % 60;
+      timeEl.textContent = `QR closes in ${m}:${String(s).padStart(2, '0')}`;
+      if (!left) reset('This QR closed by itself after 10 minutes, just like at a real till. Make a new one to try again.');
+    }
+    async function poll() {
+      clearTimeout(pollT);
+      if (phase !== 'wait') return;
+      try {
+        const r = await fetch('/api/pay/' + id, { cache: 'no-store' }), j = await r.json();
+        if (phase !== 'wait') return;
+        if (j.status === 'paid') return paid();
+        if (j.status !== 'waiting' && j.status !== 'error') return reset('This QR is no longer active. Make a new one to try again.');
+      } catch {}
+      pollT = setTimeout(poll, document.hidden ? 4000 : 1500);
+    }
+    async function start() {
+      if (phase !== 'idle') return;
+      phase = 'busy'; go.disabled = true; st.textContent = 'Making a QR for this bill…';
+      let j;
+      try {
+        const r = await fetch('/api/pay', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ total: billTotal(), n: ITEMS.length + SCANNED.length }) });
+        if (!r.ok) throw new Error(r.status);
+        j = await r.json();
+      } catch {
+        phase = 'idle'; go.disabled = false; st.textContent = 'Couldn’t make a QR just now. Please try again.'; return;
+      }
+      id = j.id; PAYQR.id = j.id; PAYQR.m = matrix(j.url); redraw();
+      qrEl.innerHTML = svgQR(PAYQR.m); openA.href = j.url;
+      y0 = REST[2] * uPx(); t0 = performance.now();
+      if (Math.abs(scrollY - y0) > innerHeight * .04) scrollToY(y0, .9);
+      hold();
+      box.classList.add('is-wait'); sec.classList.add('pt-on');
+      go.hidden = true; wait.hidden = false;
+      st.textContent = 'Open the camera on your phone and point it at this QR.';
+      closesAt = Date.now() + (j.ttl || 600) * 1000; tStart = performance.now();
+      phase = 'wait'; tick(); timer = setInterval(tick, 1000); poll();
+    }
+    function paid() {
+      phase = 'paid'; clearInterval(timer); clearTimeout(pollT);
+      const secs = Math.max(1, Math.round((performance.now() - tStart) / 1000));
+      box.classList.remove('is-wait'); box.classList.add('is-paid');
+      timeEl.textContent = 'Paid';
+      st.textContent = `Paid from your phone in ${secs} s, and the bill marked itself paid. At a real till the money goes straight to the shop’s own Razorpay account. This time, nothing moved.`;
+      sayAloud('Paid. The bill marked itself paid.');
+      tl = gsap.timeline()
+        .to(PAY.vals, { paid: 1, duration: T(.35) })
+        .to(PAY.vals, { labPaid: 1, duration: T(.25) }, '<.15')
+        .to(PAY, { k: 0, duration: T(1.3), ease: 'power2.inOut' }, '+=1.4')
+        .to(PAY.vals, { qr: 0, phone: 0, duration: T(.4) }, '<')
+        .to(PAY.vals, { coin: 1, duration: T(1.1), ease: 'power1.inOut' }, '<.3')
+        .to(PAY.vals, { vault: 1, labVault: 1, duration: T(.3) })
+        .add(() => {
+          wait.hidden = true; go.hidden = false; go.disabled = false; go.textContent = 'Try it again';
+          sec.classList.remove('pt-on'); phase = 'idle'; id = '';
+          gsap.delayedCall(T(1.2), () => { if (phase === 'idle') release(T(.6)); });
+        }, '+=.6');
+    }
+
+    go.addEventListener('click', () => { go.textContent = GO; start(); });
+    cancel.addEventListener('click', () => reset());
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && phase === 'wait') poll(); });
+    // scrolling to another chapter puts the story back
+    PAY.away = () => { if (phase !== 'busy' && performance.now() - t0 > 1200 && Math.abs(scrollY - y0) > innerHeight * .6) { if (phase === 'idle') release(0); else reset('', 0); } };
+  }
+}
+
 let storyOn = true;
 ScrollTrigger.create({ trigger: storyEl, start: 'top bottom', end: 'bottom top', onToggle: st => { storyOn = st.isActive; } });
 ScrollTrigger.create({ trigger: storyEl, start: 'bottom 60%', onEnter: () => rail.classList.add('off'), onLeaveBack: () => rail.classList.remove('off') });
@@ -1929,8 +2198,11 @@ function update(dt, now) {
   if (RS.active && RS.away && RS.away()) RS.stopReq = true;
   if (CITY.k > .01 && CITY.away) CITY.away();
   if (RS.stopReq) RS.stop();
-  if (RS.active) for (const key of RS_KEYS) { RS.snap[key] = S[key]; S[key] = RS.vals[key]; }
-  try { drawFrame(dt, now); } finally { if (RS.active) Object.assign(S, RS.snap); }
+  if (PAY.active && PAY.away) PAY.away();
+  const rsOn = RS.active, payOn = PAY.active;
+  if (rsOn) for (const key of RS_KEYS) { RS.snap[key] = S[key]; S[key] = RS.vals[key]; }
+  if (payOn) for (const key of PAY_KEYS) { PAY.snap[key] = S[key]; S[key] = PAY.vals[key]; }
+  try { drawFrame(dt, now); } finally { if (rsOn) Object.assign(S, RS.snap); if (payOn) Object.assign(S, PAY.snap); }
 }
 function drawFrame(dt, now) {
   if (NET.active) for (const key of NET_KEYS) { if (S[key] !== NET.wrote[key]) NET.snap[key] = S[key]; S[key] = NET.wrote[key] = NET.vals[key]; }
@@ -1941,6 +2213,7 @@ function drawFrame(dt, now) {
   if (S.follow > .001) { tC.copy(truck.position).add(FOLLOW_OFF); tB.lerp(tC, S.follow); tC.copy(truck.position); tC.y += .8; tA.lerp(tC, S.follow); }
   if (NET.k > .001) { const c = C.c3a; NET_L.set(c.lx, c.ly, c.lz); tC.set(c.cx, c.cy, c.cz).sub(NET_L).multiplyScalar(distK()).add(NET_L); tB.lerp(tC, NET.k); tA.lerp(NET_L, NET.k); }
   if (RS.k > .001) { const c = RS.view; RS_L.set(c.lx, c.ly, c.lz); tC.set(c.cx, c.cy, c.cz).sub(RS_L).multiplyScalar(distK()).add(RS_L); tB.lerp(tC, RS.k); tA.lerp(RS_L, RS.k); }
+  if (PAY.k > .001) { const c = C.c2a; PAY_L.set(c.lx, c.ly, c.lz); tC.set(c.cx, c.cy, c.cz).sub(PAY_L).multiplyScalar(distK()).add(PAY_L); tB.lerp(tC, PAY.k); tA.lerp(PAY_L, PAY.k); }
   if (CITY.k > .001) { const pk = distK(); tC.set(CITY.c.x + 10 * pk, 22 * pk, CITY.c.z + 27 * pk); tB.lerp(tC, CITY.k); tC.set(CITY.c.x, 1.2, CITY.c.z); tA.lerp(tC, CITY.k); }
   if (SIGN.k > .001) { const pk = portrait ? 1.35 : 1; tC.set(3.2 * pk, 7.4 * pk, 14.5 * pk); tB.lerp(tC, SIGN.k); tC.set(-.4, portrait ? 1.4 : 2.3, 0); tA.lerp(tC, SIGN.k); }
   const k = first || reduce ? 1 : 1 - Math.exp(-dt * 5);
@@ -2015,11 +2288,12 @@ function drawFrame(dt, now) {
     else mode = 'bill';
   }
   drawTill(mode, Math.round(S.items), Math.round(S.queue));
-  beam.visible = S.scan > .01 && S.scan < .99; beam.position.y = 1.3 + Math.sin(time * 9) * .1;
+  SCAN.flash = Math.max(0, SCAN.flash - dt * .9);
+  beam.visible = (S.scan > .01 && S.scan < .99) || SCAN.flash > 0; beam.position.y = 1.3 + Math.sin(time * 9) * .1;
   pack.rotation.y = beam.visible ? Math.sin(time * 1.5) * .15 : 0;
 
   /* 02 UPI */
-  qrCard.visible = S.qr > .01;
+  qrCard.visible = S.qr > .01; if (qrCard.visible) drawQrCard();
   if (qrCard.visible) { const e = S.qr; qrCard.position.set(-.12, lerp(1.42, 1.98, e), lerp(1.07, 1.45, e)); qrCard.scale.setScalar(.25 + .75 * e); qrCard.lookAt(camera.position); }
   custPhone.visible = S.phone > .01;
   if (custPhone.visible) {
@@ -2306,7 +2580,7 @@ function frame(now) {
 let shadowTick = false;
 requestAnimationFrame(frame);
 window.__S = S;
-window.__dbg = { renderer, scene, camera, get composer() { return composer; }, set composer(v) { composer = v; }, moon, update,
+window.__dbg = { renderer, scene, camera, scan: SCAN, pay: PAY, get composer() { return composer; }, set composer(v) { composer = v; }, moon, update,
   snap(n = 40) { for (let i = 0; i < n; i++) { time += .1; lastDash = 0; update(.1, performance.now() + i * 100); } renderer.shadowMap.needsUpdate = true; if (composer) composer.render(); else renderer.render(scene, camera); } };
 
 addEventListener('resize', () => {
