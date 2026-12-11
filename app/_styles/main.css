@@ -85,6 +85,27 @@
   .ask-lang option{background:#0c1140;color:#fff}
   .ask-note{font-size:12px;color:#8f9fd8;text-align:right;margin:0}
   html.no3d .ask{display:none}
+  /* 03 try it: cut the internet */
+  .netcut{margin-top:22px;padding:16px;border-radius:22px;background:rgba(12,17,64,.72);border:1px solid rgba(16,204,249,.28);box-shadow:0 18px 50px rgba(4,3,26,.45);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);transition:border-color .4s}
+  .netcut[hidden]{display:none}
+  .netcut.is-off{border-color:rgba(233,0,24,.55)}
+  .netcut.is-off .ask-dot{background:#E90018;animation:none}
+  .netcut-row{display:flex;gap:10px;flex-wrap:wrap}
+  .netcut-row button{display:inline-flex;align-items:center;gap:9px;height:48px;padding:0 18px;border-radius:999px;font:700 15px var(--sans);cursor:pointer;border:0;transition:background .25s,opacity .25s,box-shadow .25s}
+  .netcut-row svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+  .netcut-row svg circle{fill:currentColor;stroke:none}
+  .netcut-cut{background:#10CCF9;color:#0b1240}
+  .netcut-cut:hover{background:#4fdcfb}
+  .netcut-cut .i-off,.netcut.is-off .netcut-cut .i-on{display:none}
+  .netcut.is-off .netcut-cut .i-off{display:block}
+  .netcut.is-off .netcut-cut{background:#1ED62B;color:#062a10;box-shadow:0 0 0 0 rgba(30,214,43,.5);animation:askrec 1.6s infinite}
+  .netcut-bill{background:#2F4CAE;color:#fff}
+  .netcut-bill:hover:not(:disabled){background:#4264D6}
+  .netcut-bill:disabled{opacity:.35;cursor:default}
+  .netcut-st{margin:12px 0 0;font-size:14px;line-height:1.5;color:#c9d4ff;min-height:1.5em}
+  .netcut.is-off .netcut-st{color:#ffe36a}
+  .netcut-row button:focus-visible{outline:2px solid #10CCF9;outline-offset:3px}
+  html.no3d .netcut{display:none}
   /* 12 build your own setup */
   .cta.has-setup h2{font-size:clamp(30px,2.9vw,46px);margin-bottom:10px}
   .cta.has-setup .pc{max-width:480px}
@@ -204,7 +225,8 @@
 
   /* ---------- story ---------- */
   .story{position:relative}
-  .ch{position:relative;height:calc(var(--h) * var(--u) * 100)}
+  .ch{position:relative;height:calc(var(--h) * var(--u) * 100);pointer-events:none}   /* only the text panels take clicks, so a section scrolling in never covers the one on screen */
+  .ch > a,.ch > button{pointer-events:auto}
   .panel{position:sticky;top:0;height:100vh;height:100svh;display:flex;align-items:center;padding:0 calc(var(--pad) + 14px);pointer-events:none}
   .ch:not(.hero):not(.cta) .panel{position:fixed;inset:0;height:auto}
   .ch[data-side=right] .panel{justify-content:flex-end}
@@ -435,6 +457,11 @@
     .ch[data-side=center] .kicker,.ch[data-side=center] .btns,.ch[data-side=center] .chips{justify-content:flex-start}
     .cta .pc > p{margin:0 0 22px}
     .cta.has-setup .pc{max-width:100%}
+    .has-net .note{display:none}
+    .netcut{margin-top:14px;padding:12px;border-radius:18px}
+    .netcut-row{flex-wrap:nowrap}
+    .netcut-row button{height:42px;padding:0 14px;font-size:14px;flex:1;justify-content:center}
+    .netcut-st{font-size:13px;margin-top:8px}
     .cta.has-setup h2{font-size:28px;margin-bottom:8px}
     .cta.su-form-open h2,.cta.su-form-open .kicker{display:none}
     .cta.has-setup .pc > p{display:none}
@@ -485,6 +512,6 @@
     .fgrid{grid-template-columns:1fr}
   }
   @media (prefers-reduced-motion:reduce){
-    .tg.bell svg,.caps .wave i,.ask-dot,.ask-mic.is-rec,.offl,.app-intro .hint i{animation:none}
+    .tg.bell svg,.caps .wave i,.ask-dot,.ask-mic.is-rec,.netcut.is-off .netcut-cut,.offl,.app-intro .hint i{animation:none}
     .mic-ask{transition:none}
   }

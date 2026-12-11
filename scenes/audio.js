@@ -352,5 +352,6 @@ export function createSound({ button }) {
   // quiet the narrator, e.g. while the visitor talks to the assistant
   function hush() { if (ctx && voSrc) stopVo(.25); }
 
-  return { update, setChapter, enable, disable, hush, thunder, get on() { return on; } };
+  const cue = name => { if (on && FX[name]) q(name); };
+  return { update, setChapter, enable, disable, hush, thunder, cue, get on() { return on; } };
 }

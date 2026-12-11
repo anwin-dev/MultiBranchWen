@@ -907,7 +907,8 @@ const coinTrail = Array.from({ length: 9 }, (_, i) => { const m = new THREE.Mesh
 const SERVER = V(29, 0, -22);
 const CARD_N = 6;
 const cardMat = new THREE.MeshBasicMaterial({ map: billCardTex, transparent: true, side: THREE.DoubleSide });
-const cards = Array.from({ length: CARD_N }, (_, i) => {
+const CARD_MAX = 12;
+const cards = Array.from({ length: CARD_MAX }, (_, i) => {
   const m = new THREE.Mesh(new THREE.PlaneGeometry(.2, .27), cardMat); scene.add(m);
   const base = V(.68, 1.28 + i * .085, 1.25);
   m.userData = { base, rz: (rnd() - .5) * .5, curve: new THREE.CatmullRomCurve3([base, V(1.6, 4.6, 2.6), V(9, 9, -4), V(20, 10, -15), V(SERVER.x, 8.6, SERVER.z)]) };
@@ -1538,6 +1539,78 @@ if (setupEl) {
   });
 }
 
+/* 03 try it: the visitor cuts the internet, bills a few sales offline, then reconnects and watches them upload in order */
+const NET_KEYS = ['offline', 'queue', 'upload', 'synced', 'rain', 'labOff', 'labServer'];
+const NET = { active: false, k: 0, strike: false, upX: 1.5, vals: {}, snap: {}, wrote: {} };
+const NET_L = V();
+const netEl = document.querySelector('#c3 .netcut');
+if (netEl && has3D) {
+  netEl.hidden = false; netEl.closest('.ch').classList.add('has-net');
+  const cutBtn = netEl.querySelector('.netcut-cut'), billBtn = netEl.querySelector('.netcut-bill'), st = netEl.querySelector('.netcut-st'), cutTxt = cutBtn.querySelector('span');
+  const REST3 = 5.95, ST0 = st.textContent, T = d => reduce ? 0 : d;
+  let isOff = false, nq = 0, y0 = 0, t0 = 0, busy = false;
+  const say = t => { if (st.textContent !== t) st.textContent = t; };
+  const bills = n => `${n} bill${n === 1 ? '' : 's'}`;
+  const ui = () => {
+    cutTxt.textContent = isOff ? 'Reconnect' : 'Cut the internet';
+    cutBtn.setAttribute('aria-pressed', String(isOff)); netEl.classList.toggle('is-off', isOff);
+    billBtn.disabled = !isOff || nq >= CARD_MAX;
+  };
+  function activate() {
+    t0 = performance.now();
+    if (NET.active) return;
+    const y = REST3 * uPx();
+    if (Math.abs(scrollY - y) > innerHeight * .04) scrollToY(y, .8);
+    y0 = y; NET.vals = Object.fromEntries(NET_KEYS.map(k => [k, S[k]])); NET.wrote = {}; NET.snap = {}; NET.active = true;
+  }
+  function deactivate() {
+    if (!NET.active) return;
+    gsap.killTweensOf(NET.vals); gsap.killTweensOf(NET);
+    NET.active = false; Object.assign(S, NET.snap); NET.k = 0; NET.strike = false;
+    isOff = false; nq = 0; busy = false; ui(); say(ST0);
+  }
+  addEventListener('scroll', () => { if (NET.active && performance.now() - t0 > 1200 && Math.abs(scrollY - y0) > innerHeight * .6) deactivate(); }, { passive: true });
+  function cut() {
+    activate(); isOff = true; nq = 0; busy = false;
+    const v = NET.vals; gsap.killTweensOf(v);
+    Object.assign(v, { upload: 0, synced: 0, queue: 0, labServer: 0 }); NET.upX = 1.5;
+    gsap.to(v, { offline: 1, labOff: 1, duration: T(.25) });
+    gsap.to(v, { rain: 1.5, duration: T(1.6), ease: 'power1.out' });
+    gsap.to(NET, { k: 1, duration: T(1.1), ease: 'power2.inOut', overwrite: 'auto' });
+    NET.strike = true;
+    ui(); say('The line is down. The counter keeps billing. Tap "Bill a sale".');
+    if (!reduce) gsap.fromTo(billBtn, { scale: 1 }, { scale: 1.07, duration: .3, yoyo: true, repeat: 3, ease: 'sine.inOut', delay: .6, clearProps: 'scale' });
+  }
+  function bill() {
+    if (!isOff || nq >= CARD_MAX) return;
+    t0 = performance.now(); nq++;
+    gsap.to(NET.vals, { queue: nq, duration: T(.35), ease: 'back.out(2)', overwrite: 'auto' });
+    sound.cue('beep');
+    say(nq >= CARD_MAX ? `${bills(nq)} waiting to upload. That's plenty: reconnect to send them.` : `Billed offline. ${bills(nq)} waiting to upload.`);
+    ui();
+  }
+  function reconnect() {
+    t0 = performance.now(); isOff = false;
+    const v = NET.vals, n = nq;
+    gsap.to(v, { offline: 0, labOff: 0, duration: T(.2) });
+    gsap.to(v, { rain: 0, duration: T(3.2), delay: T(.4), ease: 'power1.inOut' });
+    gsap.to(NET, { k: 0, duration: T(1.3), ease: 'power2.inOut', overwrite: 'auto' });
+    v.labServer = 1; ui();
+    if (!n) { say('Back online. Nothing was waiting to upload.'); return; }
+    NET.upX = .6 + (n - 1) * .1; busy = true;
+    const done = () => { let d = 0; for (let i = 0; i < n; i++) if ((v.upload * NET.upX - i * .1) / .6 >= .995) d++; return d; };
+    say(`Back online. Uploading ${bills(n)}, oldest first…`);
+    gsap.fromTo(v, { upload: 0 }, {
+      upload: 1, duration: T(1 + n * .32), delay: T(.5), ease: 'none',
+      onUpdate: () => { const d = done(); if (d && d < n) say(`Uploaded ${d} of ${n}, in order…`); },
+      onComplete: () => { v.synced = 1; busy = false; nq = 0; say(`All ${bills(n)} uploaded, in the order they were billed.`); ui(); },
+    });
+  }
+  cutBtn.addEventListener('click', () => { if (isOff) reconnect(); else cut(); });
+  billBtn.addEventListener('click', bill);
+  ui();
+}
+
 let storyOn = true;
 ScrollTrigger.create({ trigger: storyEl, start: 'top bottom', end: 'bottom top', onToggle: st => { storyOn = st.isActive; } });
 ScrollTrigger.create({ trigger: storyEl, start: 'bottom 60%', onEnter: () => rail.classList.add('off'), onLeaveBack: () => rail.classList.remove('off') });
@@ -1574,11 +1647,13 @@ addEventListener('pointermove', e => { mx = e.clientX / innerWidth * 2 - 1; my =
 const distK = () => portrait ? 1 + (H / W - 1) * .6 : 1;
 
 function update(dt, now) {
+  if (NET.active) for (const key of NET_KEYS) { if (S[key] !== NET.wrote[key]) NET.snap[key] = S[key]; S[key] = NET.wrote[key] = NET.vals[key]; }
   /* camera */
   tA.set(S.lx, S.ly, S.lz);
   tB.set(S.cx, S.cy, S.cz).sub(tA).applyAxisAngle(Y, S.rot);
   const ik = intro.k; tB.multiplyScalar(distK() * (1 + (1 - ik) * .9)); tB.y += (1 - ik) * 26; tB.add(tA);
   if (S.follow > .001) { tC.copy(truck.position).add(FOLLOW_OFF); tB.lerp(tC, S.follow); tC.copy(truck.position); tC.y += .8; tA.lerp(tC, S.follow); }
+  if (NET.k > .001) { const c = C.c3a; NET_L.set(c.lx, c.ly, c.lz); tC.set(c.cx, c.cy, c.cz).sub(NET_L).multiplyScalar(distK()).add(NET_L); tB.lerp(tC, NET.k); tA.lerp(NET_L, NET.k); }
   if (SIGN.k > .001) { const pk = portrait ? 1.35 : 1; tC.set(3.2 * pk, 7.4 * pk, 14.5 * pk); tB.lerp(tC, SIGN.k); tC.set(-.4, portrait ? 1.4 : 2.3, 0); tA.lerp(tC, SIGN.k); }
   const k = first || reduce ? 1 : 1 - Math.exp(-dt * 5);
   camPos.lerp(tB, k); lookPos.lerp(tA, k); first = false;
@@ -1600,8 +1675,9 @@ function update(dt, now) {
   /* rain: a lower, greyer haze; lightning when the power drops, and now and then while it pours */
   const rk = look === 'real' ? S.rain : 0;
   scene.fog.color.lerp(FOG_RAIN, rk * .55); scene.fog.near = 75 - rk * 38; scene.fog.far = 230 - rk * 95;
+  if (NET.strike) { NET.strike = false; if (!reduce && look === 'real') { flash = 1; sound.thunder(1); nextBolt = time + 5 + Math.random() * 4; } }
   if (!reduce && rk > .3) {
-    if (off > .02 && offWas <= .02) { flash = 1; sound.thunder(.9); nextBolt = time + 6 + Math.random() * 5; }
+    if (off > .02 && offWas <= .02 && !NET.active) { flash = 1; sound.thunder(.9); nextBolt = time + 6 + Math.random() * 5; }
     else if (time > nextBolt && rk > .8) { if (nextBolt) { flash = .55; sound.thunder(.45); } nextBolt = time + 7 + Math.random() * 7; }
   }
   offWas = off;
@@ -1674,7 +1750,7 @@ function update(dt, now) {
 
   /* 03 offline */
   cards.forEach((m, i) => {
-    const f = clamp01(S.queue - i), u = clamp01((S.upload * 1.5 - i * .1) / .6);
+    const f = clamp01(S.queue - i), u = clamp01((S.upload * (NET.active ? NET.upX : 1.5) - i * .1) / .6);
     m.visible = f > .01 && u < .995;
     if (!m.visible) return;
     if (u <= 0) { m.position.copy(m.userData.base); m.position.y += (1 - f) * .25; m.scale.setScalar(Math.max(.001, f)); m.rotation.set(-1.15, 0, m.userData.rz); }
