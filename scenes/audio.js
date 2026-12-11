@@ -322,5 +322,8 @@ export function createSound({ button }) {
     engine.userData.e1.frequency.setTargetAtTime(38 + Math.min(40, v * 60), t, .2);
   }
 
-  return { update, setChapter, enable, disable, get on() { return on; } };
+  // quiet the narrator, e.g. while the visitor talks to the assistant
+  function hush() { if (ctx && voSrc) stopVo(.25); }
+
+  return { update, setChapter, enable, disable, hush, get on() { return on; } };
 }

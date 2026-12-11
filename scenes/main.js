@@ -405,8 +405,22 @@ function wrapLines(x, s, w) {
   for (const wd of s.split(' ')) { const t = cur ? cur + ' ' + wd : wd; if (cur && x.measureText(t).width > w) { out.push(cur); cur = wd; } else cur = t; }
   if (cur) out.push(cur); return out;
 }
+/* questions a visitor asks: match them to one of the sample answers */
+const V_ANS = Object.fromEntries(VQ.map(v => [v.kind, v.a]));
+V_ANS.help = 'I can tell you today’s sales, what is running low, the top branch and UPI payments.';
+const V_KEYS = [
+  ['upi', ['upi', 'gpay', 'google pay', 'phonepe', 'paytm', 'payment', 'cash', 'यूपीआई', 'भुगतान', 'യുപിഐ', 'பணம்', 'யுபிஐ', 'యూపీఐ', 'చెల్లింపు']],
+  ['low', ['low', 'stock', 'running out', 'restock', 'finish', 'स्टॉक', 'ख़त्म', 'खत्म', 'സ്റ്റോക്ക', 'കുറവ', 'തീർ', 'ஸ்டாக்', 'இருப்பு', 'குறைவ', 'స్టాక్', 'తక్కువ', 'నిల్వ']],
+  ['top', ['branch', 'best', 'top', 'most', 'highest', 'शाखा', 'ब्रांच', 'ज़्यादा', 'ज्यादा', 'सबसे', 'ബ്രാഞ്ച', 'ശാഖ', 'കൂടുതൽ', 'கிளை', 'பிராஞ்ச', 'அதிக', 'బ్రాంచ్', 'శాఖ', 'ఎక్కువ']],
+  ['sales', ['sale', 'sell', 'sold', 'revenue', 'income', 'earn', 'total', 'today', 'बिक्री', 'सेल', 'कमाई', 'വിൽപ്പന', 'വില്പന', 'സെയിൽ', 'விற்பனை', 'சேல்ஸ்', 'అమ్మకాలు', 'అమ్మకం', 'సేల్స్']],
+];
+function matchKind(s) {
+  const t = s.toLowerCase();
+  for (const [k, words] of V_KEYS) if (words.some(w => t.includes(w))) return k;
+  return 'help';
+}
 function drawVoice(x, Wd, t, vs) {
-  const q = VQ[vs.i], p = vs.p, ans = p >= V_THINK, think = p >= V_LISTEN && !ans;
+  const q = vs.q, p = vs.p, ans = p >= V_THINK, think = p >= V_LISTEN && !ans;
   /* header + status */
   x.fillStyle = '#fff'; x.font = F(800, 32); x.fillText('Assistant', 26, 104);
   x.fillStyle = ans ? '#1ED62B' : think ? '#F4DA07' : '#10CCF9'; x.beginPath(); x.arc(32, 130, 5 + (ans ? 0 : Math.sin(t * 6) * 1.2), 0, 7); x.fill();
@@ -415,17 +429,18 @@ function drawVoice(x, Wd, t, vs) {
   x.fillStyle = 'rgba(16,204,249,.16)'; rr(x, Wd - 22 - lw, 116, lw, 26, 13); x.fill();
   x.fillStyle = '#10CCF9'; x.fillText(q.lang, Wd - 10 - lw, 134);
   /* the question, transcribed as it is spoken */
-  const gs = segQ(q.q), n = p < V_LISTEN ? Math.floor(clamp01((p - .25) / 1.75) * gs.length) : gs.length;
+  const said = vs.full ? q.q : (() => { const gs = segQ(q.q); return gs.slice(0, p < V_LISTEN ? Math.floor(clamp01((p - .25) / 1.75) * gs.length) : gs.length).join(''); })();
   let by = 166, bottom = by;
-  if (n > 0) {
-    x.font = FI(700, 19); const lines = wrapLines(x, gs.slice(0, n).join(''), 250);
+  if (said) {
+    x.font = FI(700, 19); let lines = wrapLines(x, said, 250);
+    if (lines.length > 3) { lines = lines.slice(0, 3); lines[2] += '…'; }
     const bw = Math.max(...lines.map(l => x.measureText(l).width)) + 32, bh = lines.length * 28 + 20;
     x.fillStyle = '#4264D6'; x.beginPath(); x.roundRect(Wd - 20 - bw, by, bw, bh, [18, 18, 4, 18]); x.fill();
     x.fillStyle = '#fff'; lines.forEach((l, i) => x.fillText(l, Wd - 4 - bw, by + 34 + i * 28));
     bottom = by + bh;
     const ga = clamp01((p - 2.0) / .4);
-    if (ga > 0) { x.globalAlpha = ga; x.fillStyle = 'rgba(255,255,255,.55)'; x.font = F(500, 13); x.textAlign = 'right'; x.fillText(q.en, Wd - 22, bottom + 20); x.textAlign = 'left'; x.globalAlpha = 1; }
-    bottom += 26;
+    if (ga > 0 && q.en) { x.globalAlpha = ga; x.fillStyle = 'rgba(255,255,255,.55)'; x.font = F(500, 13); x.textAlign = 'right'; x.fillText(q.en, Wd - 22, bottom + 20); x.textAlign = 'left'; x.globalAlpha = 1; }
+    bottom += q.en ? 26 : 8;
   }
   /* mic: big while listening, docks at the bottom once the answer comes */
   const dk = smooth(clamp01((p - V_LISTEN) / .7)), cx = Wd / 2, cy = lerp(470, 708, dk), R = lerp(54, 24, dk);
@@ -472,6 +487,15 @@ function drawVoice(x, Wd, t, vs) {
   } else if (q.kind === 'top') {
     lab('Top branch today'); big('Kochi', inr(72140 * grow));
     BR_NAMES.forEach((b, i) => row(ry + i * 42, `${i + 1}. ${b}`, BR_SALES[i] / BR_SALES[0], inr(BR_SALES[i]), i ? '#4264D6' : '#1ED62B', !i));
+  } else if (q.kind === 'help') {
+    lab('I can help with'); big('Try asking');
+    [['Today’s sales', '#10CCF9'], ['What is running low', '#F4DA07'], ['Top branch today', '#1ED62B'], ['UPI and cash today', '#4264D6']].forEach(([s, col], i) => {
+      const y = ry + i * 40, a2 = clamp01(grow * 4 - i);
+      x.globalAlpha = a * a2; x.fillStyle = 'rgba(255,255,255,.06)'; rr(x, L + 16, y - 22, W - 32, 32, 10); x.fill();
+      x.fillStyle = col; x.beginPath(); x.arc(L + 32, y - 6, 5, 0, 7); x.fill();
+      x.fillStyle = '#fff'; x.font = F(600, 14); x.fillText(s, L + 46, y - 1);
+    });
+    x.globalAlpha = a;
   } else {
     lab('Payments today'); big(inr(96450 * grow), 'by UPI');
     const sp = 96450 / 184320, bw = (W - 40) * grow, sy = ry - 14;
@@ -1074,14 +1098,23 @@ label(`${IC.server}Automatic backups`, 'cyan', V(SERVER.x, 10, SERVER.z), () => 
 const capLab = label(`<span class="lang"></span><span class="line"></span><span class="gloss"></span><span class="wave">${'<i></i>'.repeat(14)}</span><span class="reply"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16 9a4 4 0 010 6M18.5 6.5a7.5 7.5 0 010 11"/></svg><span class="rt"></span></span>`, 'caps', wp(ownPhone, 0, -1.6, 0), () => S.labVoice * clamp01(S.voice * 6));
 capLab.el.querySelectorAll('.wave i').forEach((i, k) => { i.style.animationDelay = (k * .07) + 's'; });
 const capLang = capLab.el.querySelector('.lang'), capLine = capLab.el.querySelector('.line'), capGloss = capLab.el.querySelector('.gloss'), capReply = capLab.el.querySelector('.rt');
-let capIdx = -1, capPh = '';
-/* one question every VQ_LEN seconds while the voice chapter is on screen */
+let capQ = null, capTxt = '', capPh = '';
+/* one question every VQ_LEN seconds while the voice chapter is on screen,
+   unless the visitor asks their own (live): then their question holds the phone */
 let vT0 = -1;
+const live = { q: null, t0: 0, listening: false, spoken: false };
+const LIVE_HOLD = 16;
 function voiceState() {
   if (S.voice <= .05) { vT0 = -1; return null; }
+  if (live.q) {
+    if (live.listening) return { q: live.q, p: 1.2, full: true };
+    const e = time - live.t0;
+    if (e < LIVE_HOLD) return { q: live.q, p: reduce ? VQ_LEN - .01 : Math.min(e, VQ_LEN - .01), full: true, live: true };
+    live.q = null; vT0 = time;
+  }
   if (vT0 < 0) vT0 = time;
-  if (reduce) return { i: Math.min(VQ.length - 1, Math.floor(S.voice * 4.4)), p: VQ_LEN - .01 };
-  const e = time - vT0; return { i: Math.floor(e / VQ_LEN) % VQ.length, p: e % VQ_LEN };
+  if (reduce) return { q: VQ[Math.min(VQ.length - 1, Math.floor(S.voice * 4.4))], p: VQ_LEN - .01 };
+  const e = time - vT0; return { q: VQ[Math.floor(e / VQ_LEN) % VQ.length], p: e % VQ_LEN };
 }
 
 /* ------------------------------------------------------------------ */
@@ -1191,6 +1224,169 @@ chs.forEach((c, ci) => {
   const a = document.createElement('a'); a.href = '#' + c.id; a.innerHTML = `<span>${c.dataset.title}</span><i></i>`; rail.appendChild(a);
   ScrollTrigger.create({ trigger: c, start: 'top 50%', end: 'bottom 50%', toggleClass: { targets: a, className: 'on' }, onToggle: st => { if (st.isActive) sound.setChapter(ci); } });
 });
+
+/* 11 voice: the visitor asks their own question, by voice or by typing.
+   Voice uses the browser's own speech recognition where it has one (Chrome, Edge, Safari). */
+const LANG_NAME = { 'en-IN': 'English', 'ml-IN': 'മലയാളം', 'hi-IN': 'हिन्दी', 'ta-IN': 'தமிழ்', 'te-IN': 'తెలుగు' };
+const scriptOf = s => /[ഀ-ൿ]/.test(s) ? 'ml-IN' : /[ऀ-ॿ]/.test(s) ? 'hi-IN' : /[஀-௿]/.test(s) ? 'ta-IN' : /[ఀ-౿]/.test(s) ? 'te-IN' : 'en-IN';
+function sayAloud(text) {
+  if (!sound.on || !text || !('speechSynthesis' in window)) return;
+  try {
+    speechSynthesis.cancel(); sound.hush();
+    const u = new SpeechSynthesisUtterance(text), vv = speechSynthesis.getVoices();
+    u.lang = 'en-IN'; u.voice = vv.find(v => /^en[-_]IN$/i.test(v.lang)) || vv.find(v => /^en[-_]GB$/i.test(v.lang)) || vv.find(v => /^en/i.test(v.lang)) || null;
+    speechSynthesis.speak(u);
+  } catch {}
+}
+const askEl = document.querySelector('#c11 .ask');
+if (askEl && has3D) {
+  askEl.hidden = false;
+  const form = askEl.querySelector('.ask-row'), input = askEl.querySelector('.ask-in'), mic = askEl.querySelector('.ask-mic'), sel = askEl.querySelector('select'), note = askEl.querySelector('.ask-note'), sug = askEl.querySelector('.ask-sug');
+  const NOTE = note.textContent, setNote = s => { note.textContent = s || NOTE; };
+  const nl = { ml: 'ml-IN', hi: 'hi-IN', ta: 'ta-IN', te: 'te-IN' }[(navigator.language || '').slice(0, 2)]; if (nl) sel.value = nl;
+  /* keep the phone in view: glide back to this chapter's resting point if the visitor has drifted off it */
+  /* 18.95 on the story timeline: the phone is fully framed (the chapter's own resting point sits right
+     before the camera leaves for the last chapter, so a small scroll there loses the phone) */
+  const settle = () => { const y = 18.95 * uPx(); if (Math.abs(scrollY - y) > innerHeight * .04) scrollToY(y, .9); };
+  askEl.addEventListener('pointerdown', settle); askEl.addEventListener('focusin', settle);
+  const ask = (text, code, en = '') => {
+    text = text.trim().slice(0, 90); if (!text) return;
+    settle();
+    const kind = matchKind(text);
+    live.q = { lang: LANG_NAME[code], q: text, en, a: V_ANS[kind], kind }; live.t0 = time - V_LISTEN; live.listening = false; live.spoken = false;
+    setNote(kind === 'help' ? 'Try asking about sales, stock, branches or UPI.' : '');
+  };
+  VQ.forEach(v => {
+    const b = document.createElement('button'), code = scriptOf(v.q);
+    b.type = 'button'; b.className = 'ask-chip'; b.lang = code.slice(0, 2); b.textContent = v.q; b.title = v.en; b.setAttribute('aria-label', `${v.q} (${v.en})`);
+    b.addEventListener('click', () => ask(v.q, code, v.en)); sug.appendChild(b);
+  });
+  form.addEventListener('submit', e => { e.preventDefault(); const v = input.value; input.value = ''; ask(v, scriptOf(v)); });
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let rec = null;
+  if (!SR) { mic.hidden = true; askEl.querySelector('.ask-lang').hidden = true; }
+  /* before the browser's own permission prompt, say why the mic is needed */
+  const micAsk = askEl.querySelector('.mic-ask'), micYes = micAsk.querySelector('.mic-yes'), micNo = micAsk.querySelector('.mic-no');
+  const MIC_KEY = 'rt-mic', MIC_TXT = {
+    ask: ['Allow the microphone?', 'To ask out loud, your browser needs your permission to use the microphone. Your browser turns your speech into text. This site doesn’t record or keep it.', 'Allow microphone'],
+    blocked: ['The microphone is blocked', 'Use the icon next to the web address to allow the microphone for this site, then try again.', 'Try again'],
+  };
+  let micPerm = 'prompt', micMode = 'ask';
+  try { navigator.permissions?.query({ name: 'microphone' }).then(p => { micPerm = p.state; p.onchange = () => { micPerm = p.state; if (p.state === 'granted') hideMicAsk(); }; }, () => {}); } catch {}
+  function showMicAsk(mode) {
+    micMode = mode; const [t, d, y] = MIC_TXT[mode];
+    micAsk.querySelector('.mic-ask-t').textContent = t; micAsk.querySelector('.mic-ask-d').textContent = d; micYes.textContent = y;
+    micAsk.classList.toggle('blocked', mode === 'blocked');
+    micAsk.hidden = false; requestAnimationFrame(() => micAsk.classList.add('show'));
+    micYes.focus({ preventScroll: true });
+  }
+  function hideMicAsk(back) {
+    if (micAsk.hidden) return;
+    micAsk.classList.remove('show'); setTimeout(() => { if (!micAsk.classList.contains('show')) micAsk.hidden = true; }, 300);
+    if (back) back.focus({ preventScroll: true });
+  }
+  micYes.addEventListener('click', () => { hideMicAsk(); try { sessionStorage.setItem(MIC_KEY, '1'); } catch {} listen(); });
+  micNo.addEventListener('click', () => { hideMicAsk(input); });
+  micAsk.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); hideMicAsk(mic); } });
+  if (SR) mic.addEventListener('click', () => {
+    if (rec) { finish(); return; }
+    if (!micAsk.hidden) { hideMicAsk(mic); return; }
+    let agreed = false; try { agreed = sessionStorage.getItem(MIC_KEY) === '1'; } catch {}
+    if (micPerm === 'granted') listen();
+    else if (micPerm === 'denied') showMicAsk('blocked');
+    else if (agreed) listen();
+    else showMicAsk('ask');
+  });
+  /* listening: the words appear in the text box as they are heard. The browser stops by itself after a
+     short pause; the stop button (the mic while listening), the send arrow or Enter finish it straight away. */
+  const PH = input.placeholder, MIC_LABEL = mic.getAttribute('aria-label');
+  let heard = '', failed = false, done = null, quietT = 0, maxT = 0, meter = null;
+  /* a live level ring on the stop button, so the visitor can see the mic is picking them up;
+     it also tells a silent microphone apart from speech that wasn't understood */
+  async function startMeter(r) {
+    try {
+      const st = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      if (rec !== r) { st.getTracks().forEach(t => t.stop()); return; }
+      const ac = new (window.AudioContext || window.webkitAudioContext)(), an = ac.createAnalyser();
+      an.fftSize = 512; ac.createMediaStreamSource(st).connect(an);
+      const buf = new Uint8Array(an.fftSize); let raf = 0, peak = 0;
+      const m = { loud: false, stop() { cancelAnimationFrame(raf); st.getTracks().forEach(t => t.stop()); ac.close().catch(() => {}); mic.style.removeProperty('--lvl'); mic.classList.remove('metered'); } };
+      const tick = () => {
+        an.getByteTimeDomainData(buf); let s = 0; for (let i = 0; i < buf.length; i++) { const d = (buf[i] - 128) / 128; s += d * d; }
+        const lv = Math.min(1, Math.sqrt(s / buf.length) * 7); peak = Math.max(lv, peak * .88);
+        if (lv > .12) m.loud = true;
+        mic.style.setProperty('--lvl', peak.toFixed(3)); raf = requestAnimationFrame(tick);
+      };
+      meter = m; mic.classList.add('metered'); tick();
+    } catch { meter = null; }
+  }
+  function finish() {
+    if (!rec) return;
+    const r = rec; try { r.stop(); } catch {}
+    // some setups never end on stop(): give up waiting after a moment and use what was heard
+    setTimeout(() => { if (rec === r) { try { r.abort(); } catch {} done && done(); } }, 1200);
+  }
+  form.addEventListener('submit', e => { if (rec) { e.preventDefault(); e.stopImmediatePropagation(); if (input.value.trim()) heard = input.value; finish(); } }, true);
+  function listen() {
+    if (rec) return;
+    heard = ''; failed = false;
+    try { rec = new SR(); } catch { return; }
+    const r = rec;
+    r.lang = sel.value; r.interimResults = true; r.maxAlternatives = 1; r.continuous = false;
+    live.q = { lang: LANG_NAME[sel.value], q: '…', en: '', a: '', kind: 'help' }; live.listening = true; live.spoken = false;
+    mic.classList.add('is-rec'); mic.setAttribute('aria-pressed', 'true'); mic.setAttribute('aria-label', 'Stop and send'); mic.title = 'Stop and send';
+    askEl.classList.add('listening'); input.value = ''; input.placeholder = 'Listening… speak now';
+    setNote('Speak now. Tap ■ or → when you’re done.');
+    try { speechSynthesis.cancel(); } catch {}
+    sound.hush();
+    clearTimeout(quietT); clearTimeout(maxT);
+    quietT = setTimeout(() => {
+      if (rec !== r || heard) return;
+      setNote(meter && !meter.loud ? 'Your microphone isn’t picking up any sound. Check it isn’t muted and the right one is selected in the browser.'
+        : meter ? 'I can hear sound but no words yet. Check the language under “Speak in”.'
+        : 'Can’t hear you yet. Check your microphone is on and selected in the browser.');
+    }, 4500);
+    maxT = setTimeout(() => { if (rec === r) finish(); }, 15000);
+    r.onaudiostart = () => { if (rec === r && !heard) setNote('Listening… speak now.'); };
+    r.onspeechstart = () => { if (rec === r && !heard) setNote('Hearing you…'); };
+    r.onnomatch = () => { failed = true; setNote('I heard you but couldn’t make out the words. Try again.'); };
+    r.onresult = e => {
+      let t = ''; for (const x of e.results) t += x[0].transcript;
+      heard = t; input.value = t; if (live.listening && live.q) live.q.q = t || '…';
+      if (t) setNote('Got it. Tap ■ or → to send, or keep talking.');
+    };
+    r.onerror = e => {
+      if (e.error === 'aborted') return;
+      console.info('[voice] speech recognition error:', e.error, e.message || '');
+      failed = true;
+      const blocked = e.error === 'not-allowed' || e.error === 'service-not-allowed';
+      setNote(blocked ? 'The microphone is blocked. You can type instead.'
+        : e.error === 'no-speech' ? 'I didn’t hear anything. Check your microphone, then tap the mic and try again.'
+        : e.error === 'audio-capture' ? 'No microphone was found. You can type instead.'
+        : e.error === 'network' ? 'Voice needs an internet connection here. You can type instead.'
+        : 'Voice isn’t working in this browser. You can type instead.');
+      if (blocked) { try { sessionStorage.removeItem(MIC_KEY); } catch {} showMicAsk('blocked'); }
+    };
+    let ended = false;
+    done = r.onend = () => {
+      if (ended) return; ended = true;
+      if (rec === r) rec = null;
+      clearTimeout(quietT); clearTimeout(maxT);
+      const wasLoud = meter ? meter.loud : null; if (meter) { meter.stop(); meter = null; }
+      mic.classList.remove('is-rec'); mic.setAttribute('aria-pressed', 'false'); mic.setAttribute('aria-label', MIC_LABEL); mic.title = MIC_LABEL;
+      askEl.classList.remove('listening'); input.value = ''; input.placeholder = PH;
+      if (heard.trim()) ask(heard, sel.value);
+      else {
+        live.listening = false; live.q = null; vT0 = time;
+        if (!failed) setNote(wasLoud === false ? 'Your microphone didn’t pick up any sound. Check it isn’t muted and the right one is selected, then try again.'
+          : wasLoud ? 'I heard sound but no words. Check the language under “Speak in”, then try again.'
+          : 'I didn’t catch that. Tap the mic and try again, or type.');
+      }
+    };
+    try { r.start(); startMeter(r); } catch { r.onend(); }
+  }
+}
+
 let storyOn = true;
 ScrollTrigger.create({ trigger: storyEl, start: 'top bottom', end: 'bottom top', onToggle: st => { storyOn = st.isActive; } });
 ScrollTrigger.create({ trigger: storyEl, start: 'bottom 60%', onEnter: () => rail.classList.add('off'), onLeaveBack: () => rail.classList.remove('off') });
@@ -1441,9 +1637,12 @@ function update(dt, now) {
     r.position.copy(tA); r.lookAt(camera.position); r.scale.setScalar(1.3 + ph * 2.8); r.material.opacity = (1 - ph) * Math.min(1, S.voice * 4) * .9;
   });
   if (vs) {
-    const q = VQ[vs.i], ph = vs.p < V_LISTEN ? 'listen' : vs.p < V_THINK ? 'think' : 'ans';
-    if (vs.i !== capIdx) { capIdx = vs.i; capLang.textContent = q.lang; capLine.textContent = q.q; capGloss.textContent = `“${q.en}”`; capReply.textContent = q.a; if (!reduce) gsap.fromTo(capLine, { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: .4 }); }
+    const q = vs.q, ph = vs.p < V_LISTEN ? 'listen' : vs.p < V_THINK ? 'think' : 'ans';
+    if (q !== capQ) { capQ = q; capLang.textContent = q.lang; capGloss.textContent = q.en ? `“${q.en}”` : ''; capGloss.hidden = !q.en; if (!reduce && !live.listening) gsap.fromTo(capLine, { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: .4 }); }
+    if (q.q !== capTxt) { capTxt = q.q; capLine.textContent = q.q; }
+    if (capReply.textContent !== (q.a || '')) capReply.textContent = q.a || '';
     if (ph !== capPh) { capPh = ph; capLab.el.classList.toggle('think', ph === 'think'); capLab.el.classList.toggle('ans', ph === 'ans'); }
+    if (vs.live && ph === 'ans' && !live.spoken) { live.spoken = true; sayAloud(q.a); }
   }
 
   /* labels */

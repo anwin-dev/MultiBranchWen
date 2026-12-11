@@ -123,6 +123,27 @@
         <p class="kicker"><b>11</b>Voice assistant</p>
         <h2>Talk to it.</h2>
         <p>Ask for help in your language. The assistant finds the answer and says it aloud.</p>
+        <div class="ask" hidden>
+          <p class="ask-h"><span class="ask-dot" aria-hidden="true"></span>Try it yourself</p>
+          <form class="ask-row" autocomplete="off">
+            <button class="ask-mic" type="button" aria-pressed="false" aria-label="Ask with your voice" title="Ask with your voice"><svg class="i-mic" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg><svg class="i-stop" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2.5"/></svg></button>
+            <input class="ask-in" type="text" maxlength="90" enterkeyhint="send" placeholder="Ask about sales, stock…" aria-label="Type a question for the assistant">
+            <button class="ask-go" type="submit" aria-label="Ask"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h13M13 6l6 6-6 6"/></svg></button>
+          </form>
+          <div class="ask-sug" role="group" aria-label="Example questions"></div>
+          <div class="ask-foot">
+            <label class="ask-lang">Speak in <select aria-label="Language you will speak in"><option value="en-IN">English</option><option value="ml-IN">മലയാളം</option><option value="hi-IN">हिन्दी</option><option value="ta-IN">தமிழ்</option><option value="te-IN">తెలుగు</option></select></label>
+            <p class="ask-note" aria-live="polite">Sample shop data.</p>
+          </div>
+          <div class="mic-ask" role="dialog" aria-labelledby="mic-ask-t" aria-describedby="mic-ask-d" hidden>
+            <span class="mic-ask-i" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg></span>
+            <div class="mic-ask-c">
+              <p class="mic-ask-t" id="mic-ask-t">Allow the microphone?</p>
+              <p class="mic-ask-d" id="mic-ask-d"></p>
+              <div class="mic-ask-b"><button class="btn pri sm mic-yes" type="button">Allow microphone</button><button class="mic-no" type="button">Type instead</button></div>
+            </div>
+          </div>
+        </div>
       </div></div>
     </section>
 
