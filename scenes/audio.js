@@ -11,7 +11,9 @@ const UPI_URL = '/audio/fx/upi-received.mp3';   // speaker-box style "payment re
 const PREF = 'rt-sound';
 const PENTA = [1046.5, 1174.7, 1318.5, 1568, 1760, 2093];   // data blips stay in one key
 
-export function createSound({ button }) {
+// narration: false for pages without the voice tour; ambience: false drops the city hum and pad
+export function createSound({ button, narration = true, ambience = true, askText = 'This tour has a narrator and sound effects.' }) {
+  let ext = null, bedK = 1;
   let ctx = null, on = true, started = false, master, amb, sfx, vo, pad, padFilter, hum, engine, engFilter, noiseBuf, rainG, rainLow;
   const voBufs = new Array(VO_COUNT).fill(null);
   let upiBuf = null;
@@ -29,7 +31,7 @@ export function createSound({ button }) {
     comp.threshold.value = -18; comp.ratio.value = 3;
     master = ctx.createGain(); master.gain.value = 0;
     master.connect(comp).connect(ctx.destination);
-    amb = ctx.createGain(); amb.gain.value = .55; amb.connect(master);
+    amb = ctx.createGain(); amb.gain.value = ambience ? .55 : 0; amb.connect(master);
     sfx = ctx.createGain(); sfx.gain.value = .7; sfx.connect(master);
     vo = ctx.createGain(); vo.gain.value = 1.15; vo.connect(master);
 
@@ -296,7 +298,7 @@ export function createSound({ button }) {
   }
   function duck(d) {
     const t = ctx.currentTime;
-    amb.gain.cancelScheduledValues(t); amb.gain.setTargetAtTime(d ? .22 : .55, t, .25);
+    amb.gain.cancelScheduledValues(t); amb.gain.setTargetAtTime(ambience ? (d ? .22 : .55) * bedK : 0, t, .25);
   }
   async function playVo(i) {
     const buf = await loadVo(i);
@@ -309,7 +311,7 @@ export function createSound({ button }) {
     duck(true); src.start(ctx.currentTime + .05);
   }
   function setChapter(i) {
-    if (i === chapter) return;
+    if (i === chapter || !narration) return;
     chapter = i;
     if (!on || !started) return;
     FX.whoosh();
@@ -324,7 +326,7 @@ export function createSound({ button }) {
   const ask = document.createElement('div');
   ask.className = 'snd-ask'; ask.setAttribute('role', 'dialog'); ask.setAttribute('aria-labelledby', 'snd-ask-t');
   ask.innerHTML = '<p class="snd-ask-t" id="snd-ask-t">Allow sound?</p>'
-    + '<p class="snd-ask-d">This tour has a narrator and sound effects.</p>'
+    + '<p class="snd-ask-d">' + askText + '</p>'
     + '<div class="snd-ask-b"><button class="btn pri sm snd-yes" type="button">Allow sound</button><button class="snd-no" type="button">Not now</button></div>';
   button.insertAdjacentElement('afterend', ask);
   let asking = false;
@@ -335,7 +337,7 @@ export function createSound({ button }) {
     button.classList.toggle('on', on && started);
     button.classList.toggle('armed', on && !started);
     button.setAttribute('aria-pressed', String(on));
-    button.setAttribute('aria-label', on ? 'Turn sound off' : 'Turn sound on for a narrated tour');
+    button.setAttribute('aria-label', on ? 'Turn sound off' : narration ? 'Turn sound on for a narrated tour' : 'Turn sound on');
     const tx = button.querySelector('.snd-t'); if (tx) tx.textContent = on ? 'Sound on' : 'Sound off';
   }
   // runs once the browser is really playing: fade in and start this chapter's line
@@ -344,9 +346,11 @@ export function createSound({ button }) {
     started = true; render();
     const t = ctx.currentTime;
     master.gain.cancelScheduledValues(t); master.gain.setValueAtTime(master.gain.value, t); master.gain.linearRampToValueAtTime(.9, t + 1.2);
-    if (chapter >= 0) playVo(chapter);
-    if (!upiBuf) fetchBuf(UPI_URL).then(b => { upiBuf = b; });
-    for (let i = 0; i < VO_COUNT; i++) loadVo(i);
+    if (narration && chapter >= 0) playVo(chapter);
+    if (narration) {
+      if (!upiBuf) fetchBuf(UPI_URL).then(b => { upiBuf = b; });
+      for (let i = 0; i < VO_COUNT; i++) loadVo(i);
+    }
   }
   // ask the browser to play; where it holds audio back, this succeeds on the first click, tap or key press
   function start() {
@@ -472,5 +476,13 @@ export function createSound({ button }) {
   const cue = (name, ...a) => { if (on && FX[name]) q(name, ...a); };
   // a festival is on: fetch the firework recordings now (or as soon as sound starts)
   function prepFest() { fwWanted = true; if (ctx) loadFw(); }
-  return { update, setChapter, enable, disable, hush, thunder, cue, pattas, prepFest, get on() { return on; } };
+  // lower the city ambience (1 = normal), e.g. while another section brings its own sound
+  function bed(k) { bedK = k; if (ctx && ambience) { const t = ctx.currentTime; amb.gain.cancelScheduledValues(t); amb.gain.setTargetAtTime((voSrc ? .22 : .55) * k, t, .6); } }
+  return {
+    update, setChapter, enable, disable, hush, thunder, cue, pattas, prepFest, bed, get on() { return on; },
+    // for other sound makers on the page: they share this context and the on/off fade
+    get ctx() { return ctx; },
+    get live() { return on && started && !!ctx && ctx.state === 'running'; },
+    get bus() { if (!ext) { ext = ctx.createGain(); ext.gain.value = 1; ext.connect(master); } return ext; },
+  };
 }

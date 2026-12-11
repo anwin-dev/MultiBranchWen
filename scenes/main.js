@@ -1288,6 +1288,18 @@ gsap.to(['.hero .pc', '.skip-story'], { opacity: 0, y: -30, ease: 'none', immedi
 /* chapter rail */
 const rail = document.querySelector('.rail');
 const sound = createSound({ button: document.querySelector('.snd') });
+// 87,000+ clients: the lights section after the demo (scenes/lights.js), loaded as it comes near
+{
+  const lt = document.querySelector('.lt');
+  if (lt) {
+    const near = new IntersectionObserver(es => {
+      if (!es.some(e => e.isIntersecting)) return;
+      near.disconnect();
+      import('./lights.js').then(m => m.mountLights({ root: lt, sound })).catch(() => { lt.classList.add('no3d'); lt.querySelectorAll('.cl-ch').forEach(c => c.classList.add('on')); });
+    }, { rootMargin: '200% 0px' });
+    near.observe(lt);
+  }
+}
 chs.forEach((c, ci) => {
   const a = document.createElement('a'); a.href = '#' + c.id; a.innerHTML = `<span>${c.dataset.title}</span><i></i>`; rail.appendChild(a);
   ScrollTrigger.create({ trigger: c, start: 'top 50%', end: 'bottom 50%', toggleClass: { targets: a, className: 'on' }, onToggle: st => { if (st.isActive) sound.setChapter(ci); } });
@@ -2580,7 +2592,7 @@ function frame(now) {
 let shadowTick = false;
 requestAnimationFrame(frame);
 window.__S = S;
-window.__dbg = { renderer, scene, camera, scan: SCAN, pay: PAY, get composer() { return composer; }, set composer(v) { composer = v; }, moon, update,
+window.__dbg = { renderer, scene, camera, scan: SCAN, pay: PAY, sound, get composer() { return composer; }, set composer(v) { composer = v; }, moon, update,
   snap(n = 40) { for (let i = 0; i < n; i++) { time += .1; lastDash = 0; update(.1, performance.now() + i * 100); } renderer.shadowMap.needsUpdate = true; if (composer) composer.render(); else renderer.render(scene, camera); } };
 
 addEventListener('resize', () => {

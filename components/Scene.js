@@ -5,6 +5,7 @@ const scenes = {
   main: () => import('../scenes/main.js'),
   v2: () => import('../scenes/v2.js'),
   site: () => import('../scenes/site.js'),
+  clients: () => import('../scenes/clients.js'),
 };
 
 // Runs the page's original scroll / WebGL script once, after the markup is in the DOM.

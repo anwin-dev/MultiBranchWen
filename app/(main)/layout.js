@@ -1,4 +1,5 @@
 import '../_styles/main.css';
+import '../_styles/lights.css';
 import PreIntro from '../../components/PreIntro';
 
 export const metadata = {
