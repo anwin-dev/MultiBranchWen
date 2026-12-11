@@ -817,28 +817,47 @@ export function buildCrowd(scene, paths, rnd, n = 24) {
   const SHIRTS = [0xf2f0ea, 0x6f8fb8, 0x8a2a36, 0xc9a24a, 0x2f6a52, 0xb0577f, 0x34467a, 0xe2dccb, 0x7a5232, 0x2a2e38, 0xc8643c, 0x9aa0a8];
   const PANTS = [0x22252f, 0x2e3a5a, 0x4a4036, 0x1a1c22, 0x6a6052, 0x3a3540, 0x5a6270];
   const walkers = [], groups = [];
+  /* umbrellas for the rain: mostly black, as most are in Kerala, with a few colours */
+  const UMB = [0x16171b, 0x16171b, 0x16171b, 0x1b1d24, 0x1d2742, 0x5a1a22, 0x1f3a2c, 0x6b3a6e];
+  const umbGeo = (() => {
+    const prof = []; for (let i = 0; i <= 8; i++) { const t = i / 8; prof.push(V2(.36 * t, .11 * (1 - Math.pow(t, 1.7)) - (t > .92 ? (t - .92) * .25 : 0))); }
+    const canopy = new THREE.LatheGeometry(prof, 8); canopy.translate(0, 1.15, 0);
+    const tip = new THREE.CylinderGeometry(.006, .006, .05, 5); tip.translate(0, 1.285, 0);
+    // shaft from the raised hand up to the canopy's centre
+    const hand = V3(.115, .49, .21), top = V3(0, 1.2, 0), mid = hand.clone().add(top).multiplyScalar(.5);
+    const shaft = new THREE.CylinderGeometry(.008, .008, hand.distanceTo(top), 5);
+    shaft.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(V3(0, 1, 0), top.clone().sub(hand).normalize())); shaft.translate(mid.x, mid.y, mid.z);
+    const grip = new THREE.CylinderGeometry(.014, .014, .07, 6); grip.translate(hand.x, hand.y + .02, hand.z);
+    const parts = [canopy, tip, shaft, grip].map(q => { const n = q.index ? q.toNonIndexed() : q; n.deleteAttribute('uv'); return n; });
+    return mergeGeometries(parts);
+  })();
   split.forEach(({ G, n: cnt }) => {
     const im = (geo, per, r) => { const m = new THREE.InstancedMesh(geo, mat(r), cnt * per); m.castShadow = false; m.receiveShadow = true; m.frustumCulled = false; scene.add(m); return m; };
+    const umb = new THREE.InstancedMesh(umbGeo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .45, side: THREE.DoubleSide }), cnt);
+    umb.castShadow = false; umb.receiveShadow = false; umb.frustumCulled = false; scene.add(umb);
     const P_ = { shirt: im(G.shirt, 1, .9), pants: im(G.pants, 1, .85), skin: im(G.skin, 1, .55), hair: im(G.hair, 1, .6), leg: im(G.leg, 2, .85), shoe: im(G.shoe, 2, .45), sleeve: im(G.sleeve, 2, .9), arm: im(mergeGeometries([G.upper, G.fore.clone().translate(0, -.19, 0)]), 2, .55) };
     const ws = [];
     for (let i = 0; i < cnt; i++) {
       const path = paths[Math.floor(rnd() * paths.length)];
-      const w = { path, u: rnd(), dir: rnd() < .5 ? 1 : -1, sp: .5 + rnd() * .28, ph: rnd() * 6.28, side: rnd() < .5 ? 1 : -1, sc: (G === GF ? 1.0 : 1.05) * (.95 + rnd() * .08) };
+      const w = { path, u: rnd(), dir: rnd() < .5 ? 1 : -1, sp: .5 + rnd() * .28, ph: rnd() * 6.28, side: rnd() < .5 ? 1 : -1, sc: (G === GF ? 1.0 : 1.05) * (.95 + rnd() * .08), umb: rnd() < .7 };
+      umb.setColorAt(i, new THREE.Color(UMB[Math.floor(rnd() * UMB.length)]));
       const shirt = new THREE.Color(SHIRTS[Math.floor(rnd() * SHIRTS.length)]), skin = new THREE.Color(SKINS[Math.floor(rnd() * SKINS.length)]), pants = new THREE.Color(PANTS[Math.floor(rnd() * PANTS.length)]);
       P_.shirt.setColorAt(i, shirt); P_.pants.setColorAt(i, pants); P_.skin.setColorAt(i, skin); P_.hair.setColorAt(i, new THREE.Color(rnd() < .85 ? 0x110d0b : 0x56524e));
       for (const k of [0, 1]) { P_.leg.setColorAt(i * 2 + k, pants); P_.shoe.setColorAt(i * 2 + k, new THREE.Color(0x17130f)); P_.sleeve.setColorAt(i * 2 + k, shirt); P_.arm.setColorAt(i * 2 + k, skin); }
       ws.push(w);
     }
-    Object.values(P_).forEach(m => { m.instanceColor.needsUpdate = true; });
-    groups.push({ P_, ws, G }); walkers.push(...ws);
+    Object.values(P_).forEach(m => { m.instanceColor.needsUpdate = true; }); umb.instanceColor.needsUpdate = true;
+    groups.push({ P_, ws, G, umb }); walkers.push(...ws);
   });
-  const B = new THREE.Matrix4(), L = new THREE.Matrix4(), T = new THREE.Matrix4(), R = new THREE.Matrix4(), q = new THREE.Quaternion(), p = V3(), s = V3();
+  const B = new THREE.Matrix4(), L = new THREE.Matrix4(), T = new THREE.Matrix4(), R = new THREE.Matrix4(), UM = new THREE.Matrix4(), q = new THREE.Quaternion(), p = V3(), s = V3();
   let shown = 0;
   return {
-    meshes: groups.flatMap(gr => Object.values(gr.P_)),
-    update(dt, vis = 1) {
+    meshes: groups.flatMap(gr => [...Object.values(gr.P_), gr.umb]),
+    /** rain 0…1: walkers with an umbrella open it and raise their right arm */
+    update(dt, vis = 1, rain = 0) {
       shown = 0;
-      for (const { P_, ws, G } of groups) {
+      const open = rain < .02 ? 0 : Math.min(1, rain * 2.5);
+      for (const { P_, ws, G, umb } of groups) {
         ws.forEach((w, i) => {
           const [x1, z1, x2, z2, off] = w.path, len = Math.hypot(x2 - x1, z2 - z1);
           w.u += w.dir * w.sp * dt / len;
@@ -850,15 +869,18 @@ export function buildCrowd(scene, paths, rnd, n = 24) {
           s.setScalar(w.sc * (shown++ < walkers.length * vis ? 1 : .0001));
           B.compose(p, q, s);
           P_.shirt.setMatrixAt(i, B); P_.pants.setMatrixAt(i, B); P_.skin.setMatrixAt(i, B); P_.hair.setMatrixAt(i, B);
+          const ho = w.umb ? open : 0;
+          if (ho > .001) UM.copy(B).multiply(T.makeScale(ho, .4 + .6 * ho, ho)); else UM.makeScale(0, 0, 0);
+          umb.setMatrixAt(i, UM);
           const sw = Math.sin(w.ph) * .42;
           for (const k of [0, 1]) {
-            const sg = k ? 1 : -1;
+            const sg = k ? 1 : -1, hold = k === 1 ? ho : 0;
             L.copy(B).multiply(T.makeTranslation(sg * .045, HIP_Y, 0)).multiply(R.makeRotationX(sg * sw)); P_.leg.setMatrixAt(i * 2 + k, L); P_.shoe.setMatrixAt(i * 2 + k, L);
-            L.copy(B).multiply(T.makeTranslation(sg * (G.sw - .012), SHOULDER_Y - .012, 0)).multiply(R.makeRotationX(-sg * sw * .7)).multiply(T.makeRotationZ(sg * .06));
+            L.copy(B).multiply(T.makeTranslation(sg * (G.sw - .012), SHOULDER_Y - .012, 0)).multiply(R.makeRotationX(-sg * sw * .7 * (1 - hold) - .62 * hold)).multiply(T.makeRotationZ(sg * .06));
             P_.sleeve.setMatrixAt(i * 2 + k, L); P_.arm.setMatrixAt(i * 2 + k, L);
           }
         });
-        Object.values(P_).forEach(m => { m.instanceMatrix.needsUpdate = true; });
+        Object.values(P_).forEach(m => { m.instanceMatrix.needsUpdate = true; }); umb.instanceMatrix.needsUpdate = true;
       }
     },
   };
@@ -955,3 +977,104 @@ export function animatePersonClassic(p, t) {
   p.position.y = (p.userData.y0 ??= p.position.y) + Math.sin(t * 1.6 + ph) * .003;
 }
 
+
+/* ------------------------------------------------------------------ */
+/* Monsoon rain: falling streaks around the camera and splashes on the */
+/* ground. Both are animated entirely on the GPU (one draw call each). */
+/* ------------------------------------------------------------------ */
+/**
+ * @param {THREE.Scene} scene
+ * @param {{ drops?: number, splashes?: number, mask?: [number, number, number, number, number, number] }} o
+ *   mask: an axis-aligned box (minX, minY, minZ, maxX, maxY, maxZ) where no rain falls (an open-roofed interior)
+ */
+export function buildRain(scene, { drops = 6000, splashes = 260, mask = [0, 0, 0, 0, 0, 0] } = {}) {
+  const rnd = mulberry(91);
+  const BOX = V3(46, 30, 46);
+  const U = {
+    uTime: { value: 0 }, uOp: { value: 0 }, uCam: { value: V3() }, uBox: { value: BOX },
+    uSpeed: { value: 16 }, uLen: { value: .5 }, uWind: { value: V3(1.8, 0, .8) },
+    uMaskA: { value: V3(mask[0], mask[1], mask[2]) }, uMaskB: { value: V3(mask[3], mask[4], mask[5]) },
+    uCol: { value: new THREE.Color(0xc4d2e8) }, uFlash: { value: 0 },
+  };
+  /* streaks: a thin quad per drop, turned to face the camera and stretched along the fall */
+  const quad = new THREE.BufferGeometry();
+  quad.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, 0, 0, 1, 0, 0, -1, 1, 0, 1, 1, 0]), 3));
+  quad.setIndex([0, 1, 2, 2, 1, 3]);
+  const g = new THREE.InstancedBufferGeometry().copy(quad); g.instanceCount = drops;
+  const off = new Float32Array(drops * 3);
+  for (let i = 0; i < drops; i++) off.set([rnd(), rnd(), rnd()], i * 3);
+  g.setAttribute('aOff', new THREE.InstancedBufferAttribute(off, 3));
+  const mat = new THREE.ShaderMaterial({
+    uniforms: U, transparent: true, depthWrite: false,
+    vertexShader: /* glsl */`
+      uniform float uTime, uSpeed, uLen, uOp; uniform vec3 uCam, uBox, uWind, uMaskA, uMaskB;
+      attribute vec3 aOff;
+      varying float vA;
+      void main() {
+        vec3 base = uCam - uBox * .5;
+        float sp = uSpeed * (.85 + aOff.x * .3);
+        vec3 head = aOff * uBox + vec3(uWind.x, -sp, uWind.z) * uTime;
+        head = base + mod(head - base, uBox);
+        vec3 dir = normalize(vec3(uWind.x, -sp, uWind.z));
+        float d = distance(head, uCam);
+        vec3 p = head - dir * uLen * (.7 + .6 * aOff.y) * position.y;
+        vec3 side = normalize(cross(dir, head - uCam));
+        p += side * position.x * max(.005, d * .0016);
+        vA = uOp * smoothstep(1.3, 3.4, d) * (1. - smoothstep(14., 24., d)) * (.5 + .5 * aOff.z);
+        if (all(greaterThan(head, uMaskA)) && all(lessThan(head, uMaskB))) vA = 0.;
+        vA *= mix(1., .1, position.y);   // bright at the falling end, fading along the tail
+        gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.);
+      }`,
+    fragmentShader: /* glsl */`
+      uniform vec3 uCol; uniform float uFlash; varying float vA;
+      void main() { gl_FragColor = vec4(uCol * (1. + uFlash * 2.), vA * .5); }`,
+  });
+  const lines = new THREE.Mesh(g, mat); lines.frustumCulled = false; lines.renderOrder = 5; scene.add(lines);
+
+  /* splashes: flat expanding rings on the ground, each re-placed at a new random spot every cycle */
+  const ring = new THREE.RingGeometry(.72, 1, 18, 1); ring.rotateX(-Math.PI / 2);
+  const sg = new THREE.InstancedBufferGeometry().copy(ring); sg.instanceCount = splashes;
+  const seed = new Float32Array(splashes * 3);
+  for (let i = 0; i < splashes; i++) seed.set([rnd() * 100, rnd() * 100, rnd()], i * 3);
+  sg.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seed, 3));
+  const US = { ...U, uFocus: { value: V3() }, uRad: { value: 13 } };
+  const smat = new THREE.ShaderMaterial({
+    uniforms: US, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+    vertexShader: /* glsl */`
+      uniform float uTime, uOp, uRad; uniform vec3 uFocus, uCam, uMaskA, uMaskB;
+      attribute vec3 aSeed;
+      varying float vA;
+      float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      void main() {
+        float t = uTime * 1.6 + aSeed.z, c = floor(t), f = fract(t);
+        vec2 r = vec2(h(aSeed.xy + c), h(aSeed.yx + c * 1.7)) * 2. - 1.;
+        vec3 w = vec3(uFocus.x + r.x * uRad, .045, uFocus.z + r.y * uRad);
+        float s = .03 + f * .13;
+        vec3 p = w + position * s;
+        vA = uOp * (1. - f) * (1. - f) * (1. - smoothstep(10., 22., distance(w, uCam)));
+        if (all(greaterThan(w, uMaskA)) && all(lessThan(w, uMaskB))) vA = 0.;
+        gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.);
+      }`,
+    fragmentShader: /* glsl */`
+      uniform vec3 uCol; varying float vA;
+      void main() { gl_FragColor = vec4(uCol, vA * .6); }`,
+  });
+  const spl = new THREE.Mesh(sg, smat); spl.frustumCulled = false; spl.renderOrder = 4; scene.add(spl);
+
+  const fwd = V3();
+  return {
+    objects: [lines, spl],
+    /** k: 0 dry … 1 heavy rain; flash: lightning 0…1 */
+    update(time, camera, k, flash = 0) {
+      const on = k > .005;
+      lines.visible = spl.visible = on;
+      if (!on) return;
+      U.uTime.value = time; U.uOp.value = k; U.uFlash.value = flash;
+      U.uCam.value.copy(camera.position);
+      camera.getWorldDirection(fwd); fwd.y = 0; if (fwd.lengthSq() < 1e-4) fwd.set(0, 0, -1); fwd.normalize();
+      // splashes sit on the ground where the camera is looking, a little way out
+      const reach = Math.min(14, 4 + camera.position.y * .9);
+      US.uFocus.value.set(camera.position.x + fwd.x * reach, 0, camera.position.z + fwd.z * reach);
+    },
+  };
+}

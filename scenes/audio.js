@@ -12,7 +12,7 @@ const PREF = 'rt-sound';
 const PENTA = [1046.5, 1174.7, 1318.5, 1568, 1760, 2093];   // data blips stay in one key
 
 export function createSound({ button }) {
-  let ctx = null, on = true, started = false, master, amb, sfx, vo, pad, padFilter, hum, engine, engFilter, noiseBuf;
+  let ctx = null, on = true, started = false, master, amb, sfx, vo, pad, padFilter, hum, engine, engFilter, noiseBuf, rainG, rainLow;
   const voBufs = new Array(VO_COUNT).fill(null);
   let upiBuf = null;
   let voSrc = null, voGain = null, voIdx = -1, chapter = -1, pending = 0;
@@ -68,6 +68,19 @@ export function createSound({ button }) {
     e1.connect(engFilter); e2.connect(eg2).connect(engFilter); en.connect(eng).connect(engFilter);
     e1.start(); e2.start(); en.start();
     engine.userData = { e1, e2 };
+
+    // monsoon rain: a soft hiss of white noise plus a lower patter, faded in by the story's rain level
+    const white = ctx.createBuffer(1, ctx.sampleRate * 3, ctx.sampleRate), wd = white.getChannelData(0);
+    for (let i = 0; i < wd.length; i++) wd[i] = Math.random() * 2 - 1;
+    rainG = ctx.createGain(); rainG.gain.value = 0; rainG.connect(amb);
+    const rs = ctx.createBufferSource(); rs.buffer = white; rs.loop = true;
+    const rh = ctx.createBiquadFilter(); rh.type = 'highpass'; rh.frequency.value = 900;
+    const rl = ctx.createBiquadFilter(); rl.type = 'lowpass'; rl.frequency.value = 7500;
+    rs.connect(rh).connect(rl).connect(rainG); rs.start();
+    rainLow = ctx.createGain(); rainLow.gain.value = 0; rainLow.connect(amb);
+    const rp = ctx.createBufferSource(); rp.buffer = noiseBuf; rp.loop = true;
+    const rb = ctx.createBiquadFilter(); rb.type = 'bandpass'; rb.frequency.value = 420; rb.Q.value = .5;
+    rp.connect(rb).connect(rainLow); rp.start();
 
     document.addEventListener('visibilitychange', () => {
       if (!ctx) return;
@@ -270,6 +283,8 @@ export function createSound({ button }) {
 
     // ambience brightens with the city, dims when the internet drops
     const city = info.city ?? 1;
+    const rain = S.rain || 0;
+    rainG.gain.setTargetAtTime(rain * .16, t, .5); rainLow.gain.setTargetAtTime(rain * .5, t, .6);
     padFilter.frequency.setTargetAtTime(380 + 1100 * city, t, .4);
     pad.gain.setTargetAtTime(.035 + .03 * city, t, .5);
 
@@ -322,8 +337,20 @@ export function createSound({ button }) {
     engine.userData.e1.frequency.setTargetAtTime(38 + Math.min(40, v * 60), t, .2);
   }
 
+  // thunder: a sharp crack for a near strike, then a long low roll
+  function thunder(k = 1) {
+    if (!on || !ctx || ctx.state !== 'running') return;
+    const t = ctx.currentTime;
+    if (k > .7) noise(t, .35, { freq: 2400, type: 'highpass', q: .3, gain: .12 * k });
+    const s = ctx.createBufferSource(); s.buffer = noiseBuf; s.loop = true;
+    const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.setValueAtTime(320, t); f.frequency.exponentialRampToValueAtTime(90, t + 3.2);
+    const g = ctx.createGain(); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.9 * k, t + .12 + (1 - k) * .5);
+    g.gain.setTargetAtTime(.35 * k, t + .5, .4); g.gain.exponentialRampToValueAtTime(.0001, t + 4.2);
+    s.connect(f).connect(g).connect(sfx); s.start(t, Math.random()); s.stop(t + 4.3);
+  }
+
   // quiet the narrator, e.g. while the visitor talks to the assistant
   function hush() { if (ctx && voSrc) stopVo(.25); }
 
-  return { update, setChapter, enable, disable, hush, get on() { return on; } };
+  return { update, setChapter, enable, disable, hush, thunder, get on() { return on; } };
 }

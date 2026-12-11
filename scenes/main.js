@@ -16,7 +16,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import {
   RBx, poolTex, asphaltTex, cartonTex, corrugatedTex, hazardTex, tileTex, keyboardTex, storeTex, awningTex, signTex, facadeTextures,
   makeTruck, buildTraffic, placeInstances, makeScooter, makeSedan, vehicleMats, makePerson, animatePerson, makePersonClassic, animatePersonClassic, buildStreetLights, buildTrees, makeForklift,
-  nightEnvScene, wetRoughnessTex, buildStreaks, buildSkyExtras, buildCrowd, pavingTex, groundTex, packTex, PACKS,
+  nightEnvScene, wetRoughnessTex, buildStreaks, buildSkyExtras, buildCrowd, pavingTex, groundTex, packTex, PACKS, buildRain,
 } from './models.js';
 import { createSound } from './audio.js';
 
@@ -670,6 +670,10 @@ const crowd = buildCrowd(scene, [
   [-30, 9, 30, 9, 1.95], [-30, 9, 30, 9, 1.95], [-30, -11, 30, -11, 1.95], [-30, -11, 30, -11, 1.95],
   [-16, -30, -16, 8, 1.95], [16, -30, 16, 8, 1.95], [-46, -33, 46, -33, 1.95], [-48, -30, -48, 8, 1.95], [48, -30, 48, 8, 1.95],
 ], rnd, lowPower ? 10 : 18);
+/* monsoon rain over the "internet down" chapter: no rain inside the outlet, whose roof lifts away */
+const rain = buildRain(scene, { drops: lowPower ? 4000 : 11000, splashes: lowPower ? 120 : 280, mask: [-4.1, -1, -3.1, 4.1, 9, 3.1] });
+const FOG_RAIN = new THREE.Color(0x262c3a), SKY_FLASH = new THREE.Color(0x9aa6c8);
+let flash = 0, nextBolt = 0, offWas = 0;
 
 /* ribbon outline (draw-on line on the ground) */
 function roundRectPts(x1, z1, x2, z2, r, n = 260) {
@@ -1066,7 +1070,7 @@ const S = {
   cx: 30, cy: 24, cz: 40, lx: -1, ly: 0, lz: -6, rot: 0, sx: 1,
   roof: 0, screen: 0, scan: 0, items: 0, qr: 0, phone: 0, paid: 0, coin: 0, vault: 0, offline: 0, queue: 0, upload: 0, synced: 0,
   stock: 0, ctr: 0, links: 0, sales: 0, outline: 0, icons: 0, wh: 0, ping: 0, approve: 0, door: 0, load: 0, follow: 0, truck: 0, restock: 0,
-  lots: 0, drop1: 0, drop2: 0, drop3: 0, devices: 0, stream: 0, dash: 0, sheets: 0, stack: 0, sheetsOut: 0, shield: 0, keys: 0, voice: 0, dusk: 0,
+  lots: 0, drop1: 0, drop2: 0, drop3: 0, devices: 0, stream: 0, dash: 0, sheets: 0, stack: 0, sheetsOut: 0, shield: 0, keys: 0, voice: 0, dusk: 0, rain: 0,
   labPaid: 0, labVault: 0, labOff: 0, labServer: 0, labOutlet: 0, labShops: 0, labWh: 0, labIn: 0, labGrow: 0, labOwner: 0, labSafe: 0, labVoice: 0,
 };
 const wp = (obj, x, y, z) => () => obj.localToWorld(V(x, y, z));
@@ -1156,7 +1160,8 @@ cam(C.c1, .12, 1.05); to({ roof: 1 }, .25, .65); to({ screen: 1 }, 1.05, .12); t
 cam(C.c2a, 2.0, .6); to({ qr: 1 }, 2.55, .4, 'power2.out'); to({ phone: 1 }, 2.9, .4, 'power3.out'); to({ paid: 1 }, 3.32, .18);
 show('labPaid', 3.35, 4.1); cam(C.c2b, 3.45, .45); to({ coin: 1 }, 3.55, .45); to({ vault: 1 }, 3.95, .12); show('labVault', 3.6, 4.25);
 to({ qr: 0 }, 3.95, .2); to({ phone: 0 }, 3.95, .25, 'power2.in');
-/* 03 offline */
+/* 03 offline: a monsoon storm rolls in, the line goes down, the shop keeps billing; the rain clears as the bills upload */
+to({ rain: 1 }, 3.9, .55, 'power1.in'); to({ rain: 0 }, 5.55, .6, 'power1.out');
 cam(C.c3a, 4.05, .55); to({ offline: 1 }, 4.55, .2); show('labOff', 4.55, 5.5); to({ queue: CARD_N }, 4.75, .65);
 to({ offline: 0 }, 5.35, .15); cam(C.c3b, 5.4, .55); show('labServer', 5.5, 6.3); to({ upload: 1 }, 5.5, .5); to({ synced: 1 }, 5.98, .05);
 /* 04 outlet */
@@ -1445,6 +1450,16 @@ function update(dt, now) {
   const dk = S.dusk, off = S.offline;
   skyU.top.value.copy(SKY_N.top).lerp(SKY_D.top, dk); skyU.mid.value.copy(SKY_N.mid).lerp(SKY_D.mid, dk);
   scene.fog.color.copy(FOG_NIGHT).lerp(FOG_DUSK, dk);
+  /* rain: a lower, greyer haze; lightning when the power drops, and now and then while it pours */
+  const rk = look === 'real' ? S.rain : 0;
+  scene.fog.color.lerp(FOG_RAIN, rk * .55); scene.fog.near = 75 - rk * 38; scene.fog.far = 230 - rk * 95;
+  if (!reduce && rk > .3) {
+    if (off > .02 && offWas <= .02) { flash = 1; sound.thunder(.9); nextBolt = time + 6 + Math.random() * 5; }
+    else if (time > nextBolt && rk > .8) { if (nextBolt) { flash = .55; sound.thunder(.45); } nextBolt = time + 7 + Math.random() * 7; }
+  }
+  offWas = off;
+  flash = Math.max(0, flash - dt * 2.6);
+  const fl = flash > 0 ? flash * (Math.sin(time * 70) > -.3 ? 1 : .35) : 0;
   hemi.color.copy(HEMI_N).lerp(HEMI_D, dk); hemi.intensity = lerp(HEMI_K, .45, off) + dk * .35;
   moon.color.copy(MOON_N).lerp(MOON_D, dk); moon.intensity = 1.5 + dk * .6;
   stars.material.opacity = .8 * (1 - dk);
@@ -1464,7 +1479,9 @@ function update(dt, now) {
   for (const L of lamps.lights) streaks.add(L.x, L.z, 2.4, 0xffc98a, city * .5, .5);
   streaks.end();
   lamps.setLevel(city);
-  if (look === 'real') crowd.update(Math.min(dt, .1), clamp01(ik * 1.3));
+  if (look === 'real') crowd.update(Math.min(dt, .1), clamp01(ik * 1.3), S.rain);
+  rain.update(time, camera, reduce ? 0 : rk, fl);
+  if (fl > 0) { hemi.intensity += fl * 2.4; skyU.mid.value.lerp(SKY_FLASH, fl * .5); }
   skyX.update(Math.min(dt, .1), S.dusk);
   dockPoolMat.opacity = .55 * city; dockLampMat.color.setRGB(2.6, 2.5, 2.2).multiplyScalar(Math.max(.1, city));
   for (const [pr, pc] of PEOPLE) { if (pr.visible) animatePerson(pr, time); else animatePersonClassic(pc, time); }
