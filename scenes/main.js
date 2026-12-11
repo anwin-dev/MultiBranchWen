@@ -1071,8 +1071,11 @@ function heroIn() {
   gsap.to('.hero .ln > span', { yPercent: 0, duration: 1.3, ease: 'expo.out', stagger: .1 });
   gsap.to(els, { y: 0, opacity: 1, duration: 1, ease: 'power3.out', stagger: .08, delay: .35 });
 }
-if (reduce) heroIn();
-else { gsap.to(intro, { k: 1, duration: 3, ease: 'expo.out', delay: .15 }); gsap.delayedCall(1.1, heroIn); }
+function startIntro() {
+  if (reduce) heroIn();
+  else { gsap.to(intro, { k: 1, duration: 3, ease: 'expo.out', delay: .15 }); gsap.delayedCall(1.1, heroIn); }
+}
+startIntro();
 
 /* ------------------------------------------------------------------ */
 /* Frame update                                                        */

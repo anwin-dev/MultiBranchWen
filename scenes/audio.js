@@ -1,7 +1,8 @@
 /* Sound for the scroll story: a narrated tour, a soft city ambience and
-   effects tied to the story state. Sound is on by default; browsers only
-   let a page start audio after the visitor's first click, tap or key press,
-   so it starts then (a small hint says so). Turning it off is remembered.
+   effects tied to the story state. Sound is on by default and starts as the
+   page loads wherever the browser allows it; browsers that hold audio back
+   until the visitor interacts get it on the first click, tap or key press.
+   Turning it off with the Sound button lasts for the visit (this tab's session).
    The effects are synthesised with Web Audio; the voice lines are files. */
 
 const VO_COUNT = 13;                     // one line per story chapter, public/audio/vo/00.mp3 … 12.mp3
@@ -17,13 +18,9 @@ export function createSound({ button }) {
   let voSrc = null, voGain = null, voIdx = -1, chapter = -1, pending = 0;
   const prev = {};
   let lastTruck = 0, nextBlip = 0, saleTick = -1;
-  try { on = localStorage.getItem(PREF) !== '0'; } catch {}
+  // every visit starts with sound on; "off" only lasts for this tab's session
+  try { localStorage.removeItem(PREF); on = sessionStorage.getItem(PREF) !== '0'; } catch {}
 
-  /* hint shown while sound is on but waiting for the first click */
-  const tip = document.createElement('span');
-  tip.className = 'snd-tip'; tip.setAttribute('aria-hidden', 'true');
-  tip.textContent = matchMedia('(hover: none)').matches ? 'Tap anywhere for sound' : 'Click anywhere to hear the tour';
-  button.insertAdjacentElement('afterend', tip);
 
   /* ---------- graph ---------- */
   function build() {
@@ -193,33 +190,49 @@ export function createSound({ button }) {
   }
 
   /* ---------- on / off ---------- */
+  // where the browser holds sound back, a small prompt under the Sound button asks once per visit
+  const ask = document.createElement('div');
+  ask.className = 'snd-ask'; ask.setAttribute('role', 'dialog'); ask.setAttribute('aria-labelledby', 'snd-ask-t');
+  ask.innerHTML = '<p class="snd-ask-t" id="snd-ask-t">Allow sound?</p>'
+    + '<p class="snd-ask-d">This tour has a narrator and sound effects.</p>'
+    + '<div class="snd-ask-b"><button class="btn pri sm snd-yes" type="button">Allow sound</button><button class="snd-no" type="button">Not now</button></div>';
+  button.insertAdjacentElement('afterend', ask);
+  let asking = false;
+  ask.querySelector('.snd-yes').addEventListener('click', () => { asking = false; enable(); });
+  ask.querySelector('.snd-no').addEventListener('click', () => { asking = false; disable(); });
   function render() {
+    ask.classList.toggle('show', asking && on && !started);
     button.classList.toggle('on', on && started);
     button.classList.toggle('armed', on && !started);
-    tip.classList.toggle('show', on && !started);
     button.setAttribute('aria-pressed', String(on));
     button.setAttribute('aria-label', on ? 'Turn sound off' : 'Turn sound on for a narrated tour');
     const tx = button.querySelector('.snd-t'); if (tx) tx.textContent = on ? 'Sound on' : 'Sound off';
   }
-  // must run inside a click / tap / key handler
-  async function start() {
-    if (!ctx) build();
+  // runs once the browser is really playing: fade in and start this chapter's line
+  function begin() {
+    if (started || !on) return;
     started = true; render();
-    await ctx.resume();
     const t = ctx.currentTime;
     master.gain.cancelScheduledValues(t); master.gain.setValueAtTime(master.gain.value, t); master.gain.linearRampToValueAtTime(.9, t + 1.2);
     if (chapter >= 0) playVo(chapter);
     if (!upiBuf) fetchBuf(UPI_URL).then(b => { upiBuf = b; });
     for (let i = 0; i < VO_COUNT; i++) loadVo(i);
   }
+  // ask the browser to play; where it holds audio back, this succeeds on the first click, tap or key press
+  function start() {
+    if (!ctx) { build(); ctx.addEventListener('statechange', () => { if (ctx.state === 'running') begin(); }); }
+    ctx.resume().then(() => { if (ctx.state === 'running') begin(); }, () => {});
+    if (ctx.state === 'running') begin();
+  }
   function enable() {
+    started = false;   // so begin() fades back in even if a fade-out was still running
     on = true;
-    try { localStorage.setItem(PREF, '1'); } catch {}
+    try { sessionStorage.setItem(PREF, '1'); } catch {}
     start();
   }
   function disable() {
     on = false; render();
-    try { localStorage.setItem(PREF, '0'); } catch {}
+    try { sessionStorage.setItem(PREF, '0'); } catch {}
     if (!ctx) return;
     stopVo(.2);
     const t = ctx.currentTime;
@@ -231,14 +244,20 @@ export function createSound({ button }) {
     if (skipClick) { skipClick = false; return; }   // this press already started the sound
     on ? disable() : enable();
   });
-  // sound is on by default: start it on the visitor's first click, tap or key press
+  // sound is on by default: try to play straight away, and again on the first click, tap or key press
   const firstGesture = e => {
     if (!on || started) return;
+    if (e.target && e.target.closest && e.target.closest('.snd-ask')) return;   // the prompt's own buttons decide
     if (e.target && e.target.closest && e.target.closest('.snd')) skipClick = e.type !== 'touchend';
     start();
   };
   ['pointerdown', 'keydown', 'touchend'].forEach(n => window.addEventListener(n, firstGesture, { capture: true, passive: true }));
   render();
+  if (on) {
+    start();
+    // still silent a moment later means the browser is waiting for permission: ask
+    setTimeout(() => { if (on && !started) { asking = true; render(); } }, 1400);
+  }
 
   /* ---------- per-frame: edges in the story state trigger effects ---------- */
   const rise = (S, k, at = .5) => { const was = prev[k] ?? S[k]; prev[k] = S[k]; return was < at && S[k] >= at; };
@@ -303,5 +322,5 @@ export function createSound({ button }) {
     engine.userData.e1.frequency.setTargetAtTime(38 + Math.min(40, v * 60), t, .2);
   }
 
-  return { update, setChapter, get on() { return on; } };
+  return { update, setChapter, enable, disable, get on() { return on; } };
 }
