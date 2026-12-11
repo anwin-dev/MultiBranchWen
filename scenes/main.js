@@ -388,6 +388,106 @@ function drawLaptop(t, k, nBr) {
   }
   lapTex.needsUpdate = true;
 }
+/* Voice assistant: the owner asks, the assistant thinks, then shows the answer.
+   Sample figures only (branch totals add up to the 'Today' figure on the phone). */
+const VQ = [
+  { lang: 'తెలుగు', q: 'ఈ రోజు అమ్మకాలు ఎంత?', en: 'How much did we sell today?', a: 'Today’s sales are ₹1,84,320 across 4 branches.', kind: 'sales' },
+  { lang: 'हिन्दी', q: 'किस सामान का स्टॉक कम है?', en: 'Which items are running low?', a: '3 items are low. Rice 5 kg has only 6 left.', kind: 'low' },
+  { lang: 'മലയാളം', q: 'ഏത് ബ്രാഞ്ചിലാണ് കൂടുതൽ വിൽപ്പന?', en: 'Which branch is selling the most?', a: 'Kochi is ahead today with ₹72,140.', kind: 'top' },
+  { lang: 'தமிழ்', q: 'இன்று UPI மூலம் எவ்வளவு வந்தது?', en: 'How much came in by UPI today?', a: '₹96,450 came in by UPI and ₹87,870 in cash.', kind: 'upi' },
+];
+const VQ_LEN = 6.6, V_LISTEN = 2.4, V_THINK = 3.2;
+const BR_SALES = [72140, 46380, 39210, 26590];
+const FI = (w, s) => `${w} ${s}px "Plus Jakarta Sans", "Nirmala UI", "Noto Sans", sans-serif`;
+const segQ = (() => { const seg = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter('en', { granularity: 'grapheme' }) : null; const c = new Map(); return s => { if (!c.has(s)) c.set(s, seg ? [...seg.segment(s)].map(g => g.segment) : Array.from(s)); return c.get(s); }; })();
+function wrapLines(x, s, w) {
+  const out = []; let cur = '';
+  for (const wd of s.split(' ')) { const t = cur ? cur + ' ' + wd : wd; if (cur && x.measureText(t).width > w) { out.push(cur); cur = wd; } else cur = t; }
+  if (cur) out.push(cur); return out;
+}
+function drawVoice(x, Wd, t, vs) {
+  const q = VQ[vs.i], p = vs.p, ans = p >= V_THINK, think = p >= V_LISTEN && !ans;
+  /* header + status */
+  x.fillStyle = '#fff'; x.font = F(800, 32); x.fillText('Assistant', 26, 104);
+  x.fillStyle = ans ? '#1ED62B' : think ? '#F4DA07' : '#10CCF9'; x.beginPath(); x.arc(32, 130, 5 + (ans ? 0 : Math.sin(t * 6) * 1.2), 0, 7); x.fill();
+  x.fillStyle = 'rgba(255,255,255,.65)'; x.font = F(500, 17); x.fillText(ans ? 'Speaking…' : think ? 'Thinking…' : 'Listening…', 46, 136);
+  x.font = FI(700, 13); const lw = x.measureText(q.lang).width + 24;
+  x.fillStyle = 'rgba(16,204,249,.16)'; rr(x, Wd - 22 - lw, 116, lw, 26, 13); x.fill();
+  x.fillStyle = '#10CCF9'; x.fillText(q.lang, Wd - 10 - lw, 134);
+  /* the question, transcribed as it is spoken */
+  const gs = segQ(q.q), n = p < V_LISTEN ? Math.floor(clamp01((p - .25) / 1.75) * gs.length) : gs.length;
+  let by = 166, bottom = by;
+  if (n > 0) {
+    x.font = FI(700, 19); const lines = wrapLines(x, gs.slice(0, n).join(''), 250);
+    const bw = Math.max(...lines.map(l => x.measureText(l).width)) + 32, bh = lines.length * 28 + 20;
+    x.fillStyle = '#4264D6'; x.beginPath(); x.roundRect(Wd - 20 - bw, by, bw, bh, [18, 18, 4, 18]); x.fill();
+    x.fillStyle = '#fff'; lines.forEach((l, i) => x.fillText(l, Wd - 4 - bw, by + 34 + i * 28));
+    bottom = by + bh;
+    const ga = clamp01((p - 2.0) / .4);
+    if (ga > 0) { x.globalAlpha = ga; x.fillStyle = 'rgba(255,255,255,.55)'; x.font = F(500, 13); x.textAlign = 'right'; x.fillText(q.en, Wd - 22, bottom + 20); x.textAlign = 'left'; x.globalAlpha = 1; }
+    bottom += 26;
+  }
+  /* mic: big while listening, docks at the bottom once the answer comes */
+  const dk = smooth(clamp01((p - V_LISTEN) / .7)), cx = Wd / 2, cy = lerp(470, 708, dk), R = lerp(54, 24, dk);
+  const ra = 1 - dk;
+  if (ra > .01) for (let r = 0; r < 3; r++) { x.strokeStyle = `rgba(16,204,249,${(.5 - r * .14) * ra})`; x.lineWidth = 3; x.beginPath(); x.arc(cx, cy, R + 14 + r * 26 + Math.sin(t * 3 + r) * 6, 0, 7); x.stroke(); }
+  x.fillStyle = '#10CCF9'; x.beginPath(); x.arc(cx, cy, R, 0, 7); x.fill();
+  const ms = R / 58; x.fillStyle = '#0c1140'; rr(x, cx - 12 * ms, cy - 32 * ms, 24 * ms, 42 * ms, 12 * ms); x.fill();
+  x.strokeStyle = '#0c1140'; x.lineWidth = 5 * ms; x.beginPath(); x.arc(cx, cy - 6 * ms, 21 * ms, 0, Math.PI); x.stroke(); x.fillRect(cx - 2.5 * ms, cy + 15 * ms, 5 * ms, 14 * ms);
+  if (ra > .01) {
+    x.globalAlpha = ra;
+    for (let i = 0; i < 24; i++) { const h = 8 + Math.abs(Math.sin(t * 6 + i * .7)) * 50 * (.4 + .6 * Math.abs(Math.sin(i * 1.3))) * (p < V_LISTEN ? 1 : .25); x.fillStyle = '#4264D6'; rr(x, 32 + i * 12.5, 640 - h / 2, 7, h, 3.5); x.fill(); }
+    x.globalAlpha = 1;
+  }
+  if (ans) for (const sd of [-1, 1]) for (let i = 0; i < 9; i++) { const h = 5 + Math.abs(Math.sin(t * 7 + i * .9)) * 22 * (1 - i / 11); x.fillStyle = 'rgba(16,204,249,.75)'; rr(x, cx + sd * (R + 14 + i * 10) - 3, cy - h / 2, 6, h, 3); x.fill(); }
+  /* thinking dots */
+  if (think) {
+    x.fillStyle = '#161d5a'; x.beginPath(); x.roundRect(20, bottom + 8, 84, 44, [18, 18, 18, 4]); x.fill();
+    for (let i = 0; i < 3; i++) { x.fillStyle = `rgba(16,204,249,${.35 + .65 * Math.max(0, Math.sin(t * 8 - i * .9))})`; x.beginPath(); x.arc(42 + i * 20, bottom + 30, 5, 0, 7); x.fill(); }
+  }
+  if (!ans) return;
+  /* the answer card */
+  const a = smooth(clamp01((p - V_THINK) / .45)), grow = smooth(clamp01((p - V_THINK - .2) / 1.1));
+  const top = bottom + 8 + (1 - a) * 26, L = 20, W = Wd - 40, H = 660 - top;
+  x.globalAlpha = a;
+  x.fillStyle = '#161d5a'; x.beginPath(); x.roundRect(L, top, W, H, [20, 20, 20, 6]); x.fill();
+  x.strokeStyle = 'rgba(16,204,249,.35)'; x.lineWidth = 1.5; x.stroke();
+  const lab = s => { x.fillStyle = '#9fb0ea'; x.font = F(700, 12); x.fillText(s.toUpperCase(), L + 20, top + 32); };
+  const big = (s, sub) => { x.fillStyle = '#fff'; x.font = F(800, 34); x.fillText(s, L + 20, top + 74); if (sub) { const w = x.measureText(s).width; x.fillStyle = '#9fb0ea'; x.font = F(600, 15); x.fillText(sub, L + 28 + w, top + 74); } };
+  const row = (y, name, f, val, col, hi) => {
+    x.fillStyle = hi ? '#fff' : '#c9d3f5'; x.font = F(hi ? 700 : 600, 14); x.fillText(name, L + 20, y);
+    x.font = FM(13); x.textAlign = 'right'; x.fillText(val, L + W - 20, y); x.textAlign = 'left';
+    x.fillStyle = 'rgba(255,255,255,.08)'; rr(x, L + 20, y + 8, W - 40, 7, 3.5); x.fill();
+    x.fillStyle = col; rr(x, L + 20, y + 8, Math.max(7, (W - 40) * f * grow), 7, 3.5); x.fill();
+  };
+  let ry = top + 112;
+  if (q.kind === 'sales') {
+    lab('Sales today · all branches'); big(inr(184320 * grow));
+    BR_NAMES.forEach((b, i) => row(ry + i * 42, b, BR_SALES[i] / BR_SALES[0], inr(BR_SALES[i]), i ? '#4264D6' : '#10CCF9', !i));
+  } else if (q.kind === 'low') {
+    lab('Running low'); big('3 items', 'need restock');
+    [['Rice 5 kg', 6, 40], ['Sunflower oil 1 L', 4, 24], ['Tea 250 g', 9, 36]].forEach(([nm, left, full], i) => row(ry + i * 42, nm, left / full, `${left} left`, '#F4DA07', i === 0));
+    const py = ry + 3 * 42 + 2; x.fillStyle = 'rgba(11,170,22,.18)'; rr(x, L + 20, py - 18, 196, 30, 15); x.fill();
+    x.fillStyle = '#1ED62B'; x.font = F(700, 13); x.fillText('✓ Request sent to warehouse', L + 34, py + 2);
+  } else if (q.kind === 'top') {
+    lab('Top branch today'); big('Kochi', inr(72140 * grow));
+    BR_NAMES.forEach((b, i) => row(ry + i * 42, `${i + 1}. ${b}`, BR_SALES[i] / BR_SALES[0], inr(BR_SALES[i]), i ? '#4264D6' : '#1ED62B', !i));
+  } else {
+    lab('Payments today'); big(inr(96450 * grow), 'by UPI');
+    const sp = 96450 / 184320, bw = (W - 40) * grow, sy = ry - 14;
+    x.fillStyle = '#10CCF9'; rr(x, L + 20, sy, Math.max(8, bw * sp - 3), 18, 9); x.fill();
+    x.fillStyle = '#4264D6'; rr(x, L + 20 + bw * sp + 3, sy, Math.max(8, bw * (1 - sp) - 3), 18, 9); x.fill();
+    [['UPI', '#10CCF9', 96450], ['Cash', '#4264D6', 87870]].forEach(([nm, col, v], i) => {
+      const y = sy + 50 + i * 34; x.fillStyle = col; x.beginPath(); x.arc(L + 26, y - 5, 6, 0, 7); x.fill();
+      x.fillStyle = '#fff'; x.font = F(600, 14); x.fillText(nm, L + 40, y);
+      x.font = FM(13); x.textAlign = 'right'; x.fillText(`${inr(v)} · ${Math.round(v / 1843.2)}%`, L + W - 20, y); x.textAlign = 'left';
+    });
+  }
+  /* what the assistant says aloud */
+  x.fillStyle = '#9fb0ea'; x.font = F(500, 13);
+  wrapLines(x, '“' + q.a + '”', W - 40).forEach((l, i) => x.fillText(l, L + 20, top + H - 38 + i * 18));
+  x.globalAlpha = 1;
+}
 function drawOwnerPhone(t, k, voice) {
   const x = oxc, Wd = 360, Hd = 760;
   x.fillStyle = '#0c1140'; x.fillRect(0, 0, Wd, Hd);
@@ -395,14 +495,7 @@ function drawOwnerPhone(t, k, voice) {
   x.fillStyle = '#000'; rr(x, Wd / 2 - 52, 14, 104, 32, 16); x.fill();
   x.fillStyle = 'rgba(255,255,255,.85)'; rr(x, Wd - 62, 24, 34, 15, 4); x.fill(); x.fillRect(Wd - 27, 28, 3, 7);
   if (voice) {
-    x.fillStyle = '#fff'; x.font = F(800, 32); x.fillText('Assistant', 26, 104);
-    x.fillStyle = 'rgba(255,255,255,.6)'; x.font = F(500, 18); x.fillText('Listening…', 26, 136);
-    const cx = Wd / 2, cy = 360;
-    for (let r = 0; r < 3; r++) { x.strokeStyle = `rgba(16,204,249,${.5 - r * .14})`; x.lineWidth = 3; x.beginPath(); x.arc(cx, cy, 72 + r * 30 + Math.sin(t * 3 + r) * 6, 0, 7); x.stroke(); }
-    x.fillStyle = '#10CCF9'; x.beginPath(); x.arc(cx, cy, 58, 0, 7); x.fill();
-    x.fillStyle = '#0c1140'; rr(x, cx - 12, cy - 32, 24, 42, 12); x.fill();
-    x.strokeStyle = '#0c1140'; x.lineWidth = 5; x.beginPath(); x.arc(cx, cy - 6, 21, 0, Math.PI); x.stroke(); x.fillRect(cx - 2.5, cy + 15, 5, 14);
-    for (let i = 0; i < 24; i++) { const h = 10 + Math.abs(Math.sin(t * 6 + i * .7)) * 64 * (.4 + .6 * Math.abs(Math.sin(i * 1.3))); x.fillStyle = '#4264D6'; rr(x, 32 + i * 12.5, 570 - h / 2, 7, h, 3.5); x.fill(); }
+    drawVoice(x, Wd, t, voice);
   } else {
     x.fillStyle = '#fff'; x.font = F(800, 30); x.fillText('Today', 26, 100);
     x.fillStyle = '#0BAA16'; rr(x, Wd - 104, 74, 80, 30, 15); x.fill(); x.fillStyle = '#fff'; x.font = F(700, 14); x.fillText('● LIVE', Wd - 90, 94);
@@ -978,11 +1071,18 @@ label(`${IC.check}Month end · ready`, 'ok', V(-1.8, 19.4, -2.2), () => S.stack 
 const KEY_PTS = [[V(0, 4.2, 0), 'Counter computers'], [V(-9.2, 3.6, -.5), 'Pharmacy till'], [V(9.2, 3.6, -.5), 'Cafe till'], [V(WH.x, 7.6, WH.z), 'Warehouse PCs'], [V(-30, 3.6, -.5), 'Thrissur'], [V(0, 3.6, -22), 'Kozhikode'], [V(-30, 3.6, -22), 'Kannur']];
 KEY_PTS.forEach(([p, t], i) => label(`${IC.key}${t} <small>approved</small>`, 'ok', p, () => S.labSafe * clamp01(S.keys * 1.8 - i * .12)));
 label(`${IC.server}Automatic backups`, 'cyan', V(SERVER.x, 10, SERVER.z), () => S.labSafe * S.keys);
-const CAPS = [['हिन्दी', 'आज की बिक्री कितनी हुई?'], ['മലയാളം', 'ഇന്നത്തെ വിൽപ്പന എത്ര?'], ['தமிழ்', 'இன்றைய விற்பனை எவ்வளவு?'], ['తెలుగు', 'ఈ రోజు అమ్మకాలు ఎంత?']];
-const capLab = label(`<span class="lang"></span><span class="line"></span><span class="gloss">"How much did we sell today?"</span><span class="wave">${'<i></i>'.repeat(14)}</span>`, 'caps', wp(ownPhone, 0, -1.6, 0), () => S.labVoice * clamp01(S.voice * 6));
+const capLab = label(`<span class="lang"></span><span class="line"></span><span class="gloss"></span><span class="wave">${'<i></i>'.repeat(14)}</span><span class="reply"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16 9a4 4 0 010 6M18.5 6.5a7.5 7.5 0 010 11"/></svg><span class="rt"></span></span>`, 'caps', wp(ownPhone, 0, -1.6, 0), () => S.labVoice * clamp01(S.voice * 6));
 capLab.el.querySelectorAll('.wave i').forEach((i, k) => { i.style.animationDelay = (k * .07) + 's'; });
-const capLang = capLab.el.querySelector('.lang'), capLine = capLab.el.querySelector('.line');
-let capIdx = -1;
+const capLang = capLab.el.querySelector('.lang'), capLine = capLab.el.querySelector('.line'), capGloss = capLab.el.querySelector('.gloss'), capReply = capLab.el.querySelector('.rt');
+let capIdx = -1, capPh = '';
+/* one question every VQ_LEN seconds while the voice chapter is on screen */
+let vT0 = -1;
+function voiceState() {
+  if (S.voice <= .05) { vT0 = -1; return null; }
+  if (vT0 < 0) vT0 = time;
+  if (reduce) return { i: Math.min(VQ.length - 1, Math.floor(S.voice * 4.4)), p: VQ_LEN - .01 };
+  const e = time - vT0; return { i: Math.floor(e / VQ_LEN) % VQ.length, p: e % VQ_LEN };
+}
 
 /* ------------------------------------------------------------------ */
 /* Master scroll timeline                                              */
@@ -1122,7 +1222,7 @@ startIntro();
 /* ------------------------------------------------------------------ */
 const camPos = V(), lookPos = V(), tA = V(), tB = V(), tC = V(), Y = V(0, 1, 0);
 const FOLLOW_OFF = V(6, 6.8, 9.5);
-let first = true, sxS = S.sx, mx = 0, my = 0, smx = 0, smy = 0, time = 0, last = performance.now(), lastDash = 0;
+let first = true, sxS = S.sx, mx = 0, my = 0, smx = 0, smy = 0, time = 0, last = performance.now(), lastDash = 0, lastVo = 0;
 addEventListener('pointermove', e => { mx = e.clientX / innerWidth * 2 - 1; my = e.clientY / innerHeight * 2 - 1; });
 const distK = () => portrait ? 1 + (H / W - 1) * .6 : 1;
 
@@ -1286,13 +1386,14 @@ function update(dt, now) {
   if (nLit !== bnVal) { bnVal = nLit; bn.textContent = nLit; if (!reduce) gsap.fromTo(bn, { scale: 1.35 }, { scale: 1, duration: .6, ease: 'back.out(3)' }); }
 
   /* 08 owner */
-  const de = S.devices;
+  const de = S.devices, vs = voiceState();
   devices.visible = de > .001;
   if (devices.visible) {
     devices.position.set(D0.x, 8 + 10 * de + Math.sin(time * .8) * .15 * de, D0.z);
     devices.rotation.y = (1 - de) * 1.3; devices.scale.setScalar(1.5 * (.6 + .4 * de));
     lid.rotation.x = lerp(Math.PI / 2 - .05, -.22, smooth(clamp01(de * 1.4 - .3)));
-    if (now - lastDash > 85) { lastDash = now; drawLaptop(time, S.dash, nLit); drawOwnerPhone(time, S.dash, S.voice > .05); }
+    if (now - lastDash > 85) { lastDash = now; drawLaptop(time, S.dash, nLit); if (!vs) drawOwnerPhone(time, S.dash, null); }
+    if (vs && now - lastVo > 40) { lastVo = now; drawOwnerPhone(time, S.dash, vs); }
   }
   devices.updateMatrixWorld(true);
   streams.visible = S.stream > .01 && devices.visible;
@@ -1339,8 +1440,11 @@ function update(dt, now) {
     const ph = (time * .6 + i / 4) % 1;
     r.position.copy(tA); r.lookAt(camera.position); r.scale.setScalar(1.3 + ph * 2.8); r.material.opacity = (1 - ph) * Math.min(1, S.voice * 4) * .9;
   });
-  const ci = Math.min(3, Math.floor(S.voice * 4.4));
-  if (ci !== capIdx) { capIdx = ci; capLang.textContent = CAPS[ci][0]; capLine.textContent = CAPS[ci][1]; if (!reduce) gsap.fromTo(capLine, { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: .4 }); }
+  if (vs) {
+    const q = VQ[vs.i], ph = vs.p < V_LISTEN ? 'listen' : vs.p < V_THINK ? 'think' : 'ans';
+    if (vs.i !== capIdx) { capIdx = vs.i; capLang.textContent = q.lang; capLine.textContent = q.q; capGloss.textContent = `“${q.en}”`; capReply.textContent = q.a; if (!reduce) gsap.fromTo(capLine, { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: .4 }); }
+    if (ph !== capPh) { capPh = ph; capLab.el.classList.toggle('think', ph === 'think'); capLab.el.classList.toggle('ans', ph === 'ans'); }
+  }
 
   /* labels */
   for (const L of LABELS) {

@@ -48,6 +48,12 @@
   .caps .wave{display:flex;gap:3px;align-items:center;height:22px;margin-top:4px}
   .caps .wave i{width:3px;border-radius:2px;background:var(--cyan);animation:wv 1s ease-in-out infinite}
   @keyframes wv{0%,100%{height:4px}50%{height:20px}}
+  .caps .wave i{transition:opacity .3s}
+  .caps.think .wave i{animation-play-state:paused;opacity:.35}
+  .caps.ans .wave i{background:var(--green,#1ED62B)}
+  .caps .reply{display:flex;gap:8px;align-items:flex-start;font-size:14px;font-weight:600;line-height:1.4;color:#fff;max-height:0;opacity:0;overflow:hidden;transition:max-height .4s ease,opacity .4s ease,margin .4s ease}
+  .caps .reply svg{flex:none;width:16px;height:16px;margin-top:2px;fill:none;stroke:var(--cyan);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+  .caps.ans .reply{max-height:64px;opacity:1;margin-top:4px;padding-top:10px;border-top:1px solid rgba(255,255,255,.12)}
 
   /* ---------- nav ---------- */
   .nav{position:fixed;top:0;left:0;right:0;z-index:20;display:flex;align-items:center;justify-content:space-between;gap:20px;padding:16px var(--pad);transition:color .4s}
