@@ -405,7 +405,7 @@ const KINDS = [
  * Vehicles driving on the left (India) along `roads`, a few per lane, lights on.
  * `skip(roadIndex, dir)` removes a lane; `obstacle()` returns a point traffic waits behind.
  */
-export function buildTraffic(scene, roads, rnd, { perLane = 3, skip = () => false, obstacle = () => null } = {}) {
+export function buildTraffic(scene, roads, rnd, { perLane = 3, skip = () => false, obstacle = () => null, streaks = null } = {}) {
   const M = vehicleMats();
   const lanes = [];
   roads.forEach(([x1, z1, x2, z2], ri) => [1, -1].forEach(dir => {
@@ -449,6 +449,11 @@ export function buildTraffic(scene, roads, rnd, { perLane = 3, skip = () => fals
         const edge = Math.min(1, Math.min(v.o, 1 - v.o) * len / 6);                       // shrink away at the far ends of a road
         s.setScalar(Math.max(.0001, edge));
         m4.compose(p, q, s); T.ims.forEach(im => im.setMatrixAt(v.idx, m4));
+        if (streaks) {   // head and tail lights reflected in the wet road
+          const fx = Math.cos(ry), fz = -Math.sin(ry), rear = v.K.len - v.K.front;
+          streaks.add(p.x + fx * v.K.front, p.z + fz * v.K.front, .35, 0xfff1d6, .45 * edge, .5);
+          streaks.add(p.x - fx * rear, p.z - fz * rear, .4, 0xff2418, .7 * edge, .42);
+        }
         f.set(Math.cos(ry), 0, -Math.sin(ry)).multiplyScalar(v.K.front + 1.15); p.add(f); p.y = .03 + (v.pi % 7) * .0007;
         m4.compose(p, q, s); pools.setMatrixAt(v.pi, m4);
       }
@@ -547,7 +552,8 @@ export function buildStreetLights(scene, roads, { every = 9, keep = () => true, 
   poles.castShadow = true; poles.receiveShadow = true;
   scene.add(poles, heads, pools);
   const base = lampMat.color.clone();
-  return { setLevel(k) { lampMat.color.copy(base).multiplyScalar(Math.max(.05, k)); poolMat.opacity = .38 * k; }, group: [poles, heads, pools] };
+  const lights = spots.map(s => ({ x: s.x + Math.cos(s.ry) * .64, z: s.z - Math.sin(s.ry) * .64 }));   // lamp heads, for road reflections
+  return { setLevel(k) { lampMat.color.copy(base).multiplyScalar(Math.max(.05, k)); poolMat.opacity = .38 * k; }, group: [poles, heads, pools], lights };
 }
 
 /* ------------------------------------------------------------------ */
@@ -621,4 +627,179 @@ export function makeForklift() {
   P(g, RBx(.06, .05, .06, .01), 'amber', -.03, 1.22, 0);
   wheel(g, .22, .13, .28, .13, .1, 5); wheel(g, .22, .13, -.28, .13, .1, 5); wheel(g, -.3, .11, .27, .11, .09, 5); wheel(g, -.3, .11, -.27, .11, .09, 5);
   const out = new THREE.Group(); meshesFrom(bake(g), M, out, true); return out;
+}
+
+/* ------------------------------------------------------------------ */
+/* Realism: night reflections, wet roads, sky, people on the footpaths */
+/* ------------------------------------------------------------------ */
+
+/** a small night-city scene used only to build the reflection map: dark sky,
+    a warm city glow on the horizon, rows of lit windows all round, and the moon */
+export function nightEnvScene(rnd = mulberry(11)) {
+  const s = new THREE.Scene();
+  s.add(new THREE.Mesh(new THREE.SphereGeometry(60, 32, 16), new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false,
+    vertexShader: 'varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }',
+    fragmentShader: `varying vec3 vP; void main(){
+      float h = vP.y;
+      vec3 top = vec3(.012,.012,.06), hor = vec3(.20,.13,.36), glow = vec3(.55,.30,.30), gnd = vec3(.02,.02,.04);
+      vec3 c = h > 0. ? mix(hor, top, smoothstep(0., .45, h)) : mix(hor * .5, gnd, smoothstep(0., -.2, h));
+      c += glow * exp(-abs(h) * 14.) * .6;
+      gl_FragColor = vec4(c, 1.); }`,
+  })));
+  const n = 900, g = new THREE.PlaneGeometry(.7, .9), m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), p = V3();
+  const im = new THREE.InstancedMesh(g, new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide }), n);
+  const warm = new THREE.Color(0xffc27a).multiplyScalar(2.2), cool = new THREE.Color(0x9ec4ff).multiplyScalar(1.6);
+  for (let i = 0; i < n; i++) {
+    const a = rnd() * Math.PI * 2, r = 34 + rnd() * 16;
+    p.set(Math.cos(a) * r, rnd() < .7 ? rnd() * 5 : 5 + rnd() * 9, Math.sin(a) * r);
+    q.setFromAxisAngle(Y_AXIS, -a - Math.PI / 2); m4.compose(p, q, V3(1, 1, 1)); im.setMatrixAt(i, m4);
+    im.setColorAt(i, (rnd() < .78 ? warm : cool).clone().multiplyScalar(.4 + rnd() * .8));
+  }
+  s.add(im);
+  const moon = new THREE.Mesh(new THREE.SphereGeometry(2.2, 16, 12), new THREE.MeshBasicMaterial({ color: new THREE.Color(0xdfe6ff).multiplyScalar(6) }));
+  moon.position.set(-22, 36, 19); s.add(moon);
+  return s;
+}
+
+/** roughness map for wet asphalt: shiny puddles in a damp, slightly rough surface (green channel = roughness) */
+export function wetRoughnessTex() {
+  const [c, x] = cvs(512, 512), r = mulberry(23);
+  x.fillStyle = 'rgb(120,120,120)'; x.fillRect(0, 0, 512, 512);
+  noise(x, 512, 512, 14000, .5, ['rgb(90,90,90)', 'rgb(150,150,150)', 'rgb(70,70,70)'], r);
+  for (let i = 0; i < 26; i++) {
+    const px = r() * 512, py = r() * 512, rad = 18 + r() * 70;
+    for (const [ox, oy] of [[0, 0], [512, 0], [-512, 0], [0, 512], [0, -512]]) {
+      const gr = x.createRadialGradient(px + ox, py + oy, 0, px + ox, py + oy, rad);
+      gr.addColorStop(0, 'rgba(18,18,18,.95)'); gr.addColorStop(.6, 'rgba(30,30,30,.7)'); gr.addColorStop(1, 'rgba(30,30,30,0)');
+      x.fillStyle = gr; x.beginPath(); x.ellipse(px + ox, py + oy, rad, rad * (.45 + r() * .5), r() * 3, 0, Math.PI * 2); x.fill();
+    }
+  }
+  return tex(c, 1, 1, false);
+}
+
+/** light reflections on the wet road: soft streaks that run from each light toward the viewer */
+const streakTex = (() => {
+  let t; return () => {
+    if (t) return t;
+    const [c, x] = cvs(64, 256);
+    const v = x.createLinearGradient(0, 0, 0, 256); v.addColorStop(0, 'rgba(255,255,255,0)'); v.addColorStop(.55, 'rgba(255,255,255,.35)'); v.addColorStop(.92, 'rgba(255,255,255,1)'); v.addColorStop(1, 'rgba(255,255,255,.6)');
+    x.fillStyle = v; x.fillRect(0, 0, 64, 256);
+    x.globalCompositeOperation = 'destination-in';
+    const h = x.createLinearGradient(0, 0, 64, 0); h.addColorStop(0, 'rgba(0,0,0,0)'); h.addColorStop(.5, 'rgba(0,0,0,1)'); h.addColorStop(1, 'rgba(0,0,0,0)');
+    x.fillStyle = h; x.fillRect(0, 0, 64, 256);
+    return (t = tex(c));
+  };
+})();
+export function buildStreaks(scene, max = 400) {
+  const g = new THREE.PlaneGeometry(1, 1); g.rotateX(-Math.PI / 2); g.translate(0, 0, .5);
+  const pos = g.attributes.position, uv = g.attributes.uv;
+  for (let i = 0; i < pos.count; i++) uv.setXY(i, pos.getX(i) + .5, pos.getZ(i));   // v = 0 under the light, 1 toward the viewer
+  const mat = new THREE.MeshBasicMaterial({ map: streakTex(), transparent: true, opacity: .55, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, fog: true });
+  const im = new THREE.InstancedMesh(g, mat, max); im.frustumCulled = false; im.count = 0; im.renderOrder = 2; scene.add(im);
+  im.setColorAt(0, new THREE.Color()); 
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), p = V3(), s = V3(), col = new THREE.Color();
+  let n = 0, cx = 0, cz = 0;
+  return {
+    mat,
+    begin(camera) { n = 0; cx = camera.position.x; cz = camera.position.z; },
+    /** a light at (x, z), `h` above the road; `k` scales brightness, `w` width */
+    add(x, z, h, hex, k = 1, w = .45) {
+      if (n >= max || k <= .01) return;
+      const dx = cx - x, dz = cz - z, d = Math.hypot(dx, dz) || 1;
+      q.setFromAxisAngle(Y_AXIS, Math.atan2(dx, dz));
+      p.set(x + dx / d * .15, .036, z + dz / d * .15);
+      s.set(w, 1, Math.min(d * .6, .6 + h * 2.6));
+      m4.compose(p, q, s); im.setMatrixAt(n, m4); im.setColorAt(n, col.setHex(hex).multiplyScalar(k)); n++;
+    },
+    end() { im.count = n; im.instanceMatrix.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true; },
+  };
+}
+
+/** soft night clouds and a moon with a halo, as sprites inside the sky dome */
+export function buildSkyExtras(sky, rnd = mulberry(5)) {
+  const [c, x] = cvs(256, 128), r = mulberry(9);
+  for (let i = 0; i < 60; i++) {
+    const px = 30 + r() * 196, py = 40 + r() * 50, rad = 14 + r() * 34;
+    const gr = x.createRadialGradient(px, py, 0, px, py, rad); gr.addColorStop(0, 'rgba(255,255,255,.22)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+    x.fillStyle = gr; x.fillRect(0, 0, 256, 128);
+  }
+  const cloudMap = tex(c);
+  const clouds = [];
+  for (let i = 0; i < 9; i++) {
+    const m = new THREE.SpriteMaterial({ map: cloudMap, color: 0x7a6fb8, transparent: true, opacity: .32, depthWrite: false, fog: false });
+    const sp = new THREE.Sprite(m); const a = rnd() * Math.PI * 2, e = .12 + rnd() * .25;
+    sp.position.set(Math.cos(a) * Math.cos(e) * 480, Math.sin(e) * 480, Math.sin(a) * Math.cos(e) * 480);
+    sp.scale.set(260 + rnd() * 200, 90 + rnd() * 60, 1); sp.userData = { a, e, sp: (.004 + rnd() * .004) * (rnd() < .5 ? 1 : -1) };
+    sky.add(sp); clouds.push(sp);
+  }
+  const [mc, mx] = cvs(128, 128);
+  const halo = mx.createRadialGradient(64, 64, 0, 64, 64, 64);
+  halo.addColorStop(0, 'rgba(255,255,255,1)'); halo.addColorStop(.12, 'rgba(240,244,255,1)'); halo.addColorStop(.16, 'rgba(200,210,255,.35)'); halo.addColorStop(.45, 'rgba(150,160,255,.08)'); halo.addColorStop(1, 'rgba(150,160,255,0)');
+  mx.fillStyle = halo; mx.fillRect(0, 0, 128, 128);
+  const moon = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex(mc), color: 0xffffff, transparent: true, depthWrite: false, fog: false, toneMapped: false }));
+  moon.position.set(-34, 56, 30).normalize().multiplyScalar(500); moon.scale.set(70, 70, 1); sky.add(moon);
+  return {
+    moon,
+    update(dt, dusk = 0) {
+      for (const sp of clouds) { const u = sp.userData; u.a += u.sp * dt; sp.position.set(Math.cos(u.a) * Math.cos(u.e) * 480, Math.sin(u.e) * 480, Math.sin(u.a) * Math.cos(u.e) * 480); sp.material.color.setHex(0x7a6fb8).lerp(new THREE.Color(0xe0907e), dusk); }
+      moon.material.opacity = 1 - dusk * .7;
+    },
+  };
+}
+
+/** people walking along the footpaths: one InstancedMesh per body part, so a whole crowd costs five draw calls */
+export function buildCrowd(scene, paths, rnd, n = 24) {
+  const mat = () => new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .8 });
+  const torsoG = mergeGeometries([
+    new THREE.LatheGeometry([[0, 0], [.1, 0], [.11, .12], [.13, .24], [.14, .3], [.1, .34], [0, .345]].map(([a, b]) => V2(a, b)), 12).scale(1, 1, .66).translate(0, .44, 0),
+    RBx(.2, .12, .13, .04).translate(0, .47, 0), Cyl(.032, .036, .07, 8).translate(0, .82, 0),
+  ].map(clean));
+  const headG = mergeGeometries([new THREE.SphereGeometry(.083, 14, 10).scale(1, 1.15, 1.02).translate(0, .95, 0), Box(.022, .03, .03).translate(0, .945, .085)].map(clean));
+  const hairG = new THREE.SphereGeometry(.089, 14, 8, 0, Math.PI * 2, 0, Math.PI * .5).scale(1, 1.15, 1.06).rotateX(-.25).translate(0, .96, -.006);
+  const legG = mergeGeometries([new THREE.CapsuleGeometry(.05, .34, 3, 8).translate(0, -.21, 0), RBx(.08, .05, .15, .02).translate(0, -.445, .02)].map(clean));
+  const armG = new THREE.CapsuleGeometry(.04, .27, 3, 8).translate(0, -.18, 0);
+  const parts = [['torso', torsoG, 1], ['head', headG, 1], ['hair', hairG, 1], ['leg', legG, 2], ['arm', armG, 2]].map(([k, geo, per]) => {
+    const im = new THREE.InstancedMesh(geo, mat(), n * per); im.castShadow = false; im.receiveShadow = true; im.frustumCulled = false; scene.add(im); return [k, im];   // no shadow: tiny at this distance
+  });
+  const P_ = Object.fromEntries(parts);
+  const SHIRTS = [0xf2f0ea, 0x6fa8dc, 0x9a2a3a, 0xd9a43a, 0x2f8a5a, 0xc75b8f, 0x3b4fa8, 0xe8e0c8, 0x8a5a2b, 0x2a2e38, 0xe06a3a];
+  const PANTS = [0x22252f, 0x2e3a5a, 0x4a4036, 0x1a1c22, 0x6a6052, 0x3a2a4a];
+  const walkers = [];
+  for (let i = 0; i < n; i++) {
+    const path = paths[Math.floor(rnd() * paths.length)];
+    const w = { path, u: rnd(), dir: rnd() < .5 ? 1 : -1, sp: .55 + rnd() * .3, ph: rnd() * 6.28, side: rnd() < .5 ? 1 : -1, sc: .92 + rnd() * .14 };
+    P_.torso.setColorAt(i, new THREE.Color(SHIRTS[Math.floor(rnd() * SHIRTS.length)]));
+    P_.head.setColorAt(i, new THREE.Color(SKINS[Math.floor(rnd() * SKINS.length)]));
+    P_.hair.setColorAt(i, new THREE.Color(rnd() < .85 ? 0x121010 : 0x5a5a5a));
+    const pc = new THREE.Color(PANTS[Math.floor(rnd() * PANTS.length)]);
+    P_.leg.setColorAt(i * 2, pc); P_.leg.setColorAt(i * 2 + 1, pc);
+    const tc = new THREE.Color(); P_.torso.getColorAt(i, tc); P_.arm.setColorAt(i * 2, tc); P_.arm.setColorAt(i * 2 + 1, tc);
+    walkers.push(w);
+  }
+  parts.forEach(([, im]) => { im.instanceColor.needsUpdate = true; });
+  const B = new THREE.Matrix4(), L = new THREE.Matrix4(), T = new THREE.Matrix4(), R = new THREE.Matrix4(), q = new THREE.Quaternion(), p = V3(), s = V3();
+  return {
+    update(dt, vis = 1) {
+      walkers.forEach((w, i) => {
+        const [x1, z1, x2, z2, off] = w.path, len = Math.hypot(x2 - x1, z2 - z1);
+        w.u += w.dir * w.sp * dt / len;
+        if (w.u > 1) { w.u = 1; w.dir = -1; } else if (w.u < 0) { w.u = 0; w.dir = 1; }
+        w.ph += w.sp * dt * 9.5;
+        const hz = z1 === z2, ox = hz ? 0 : off * w.side, oz = hz ? off * w.side : 0;
+        p.set(x1 + (x2 - x1) * w.u + ox, Math.abs(Math.cos(w.ph)) * .018, z1 + (z2 - z1) * w.u + oz);
+        const yaw = Math.atan2((x2 - x1) * w.dir, (z2 - z1) * w.dir);
+        q.setFromAxisAngle(Y_AXIS, yaw); s.setScalar(w.sc * (i < n * vis ? 1 : 0.0001));
+        B.compose(p, q, s);
+        P_.torso.setMatrixAt(i, B); P_.head.setMatrixAt(i, B); P_.hair.setMatrixAt(i, B);
+        const sw = Math.sin(w.ph) * .55;
+        for (const k of [0, 1]) {
+          const sg = k ? 1 : -1;
+          L.copy(B).multiply(T.makeTranslation(sg * .058, .47, 0)).multiply(R.makeRotationX(sg * sw)); P_.leg.setMatrixAt(i * 2 + k, L);
+          L.copy(B).multiply(T.makeTranslation(sg * .165, .785, 0)).multiply(R.makeRotationX(-sg * sw * .8)).multiply(T.makeRotationZ(sg * .07)); P_.arm.setMatrixAt(i * 2 + k, L);
+        }
+      });
+      parts.forEach(([, im]) => { im.instanceMatrix.needsUpdate = true; });
+    },
+  };
 }

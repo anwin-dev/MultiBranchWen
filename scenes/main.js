@@ -7,7 +7,6 @@ import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import Lenis from 'lenis';
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
@@ -16,6 +15,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import {
   RBx, poolTex, asphaltTex, cartonTex, corrugatedTex, hazardTex, tileTex, keyboardTex, storeTex, awningTex, signTex, facadeTextures,
   makeTruck, buildTraffic, placeInstances, makeScooter, makeSedan, vehicleMats, makePerson, animatePerson, buildStreetLights, buildTrees, makeForklift,
+  nightEnvScene, wetRoughnessTex, buildStreaks, buildSkyExtras, buildCrowd,
 } from './models.js';
 import { createSound } from './audio.js';
 
@@ -90,10 +90,11 @@ if (has3D) {
   renderer.toneMappingExposure = 1.05;
   renderer.shadowMap.enabled = !lowPower;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.autoUpdate = false;   // redrawn every other frame in frame(): halves the shadow cost
   renderer.localClippingEnabled = true;
   const pmrem = new THREE.PMREMGenerator(renderer);
-  scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-  scene.environmentIntensity = 0.28;
+  scene.environment = pmrem.fromScene(nightEnvScene(), 0.02).texture;   // cars, glass and wet roads reflect a night city
+  scene.environmentIntensity = 0.5;
   if (!lowPower) {
     composer = new EffectComposer(renderer);
     composer.addPass(new RenderPass(scene, camera));
@@ -122,6 +123,7 @@ let stars;
   stars = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xbfd0ff, size: 1.6, sizeAttenuation: false, fog: false, transparent: true, opacity: .8 }));
   sky.add(stars);
 }
+const skyX = buildSkyExtras(sky);
 
 /* lights */
 const hemi = new THREE.HemisphereLight(0x6f86ff, 0x120c3a, 1.15); scene.add(hemi);
@@ -465,6 +467,9 @@ function spans(a, b, gs, pad) {
   }
   const roads = new THREE.Mesh(mergeGeometries(g), new THREE.MeshStandardMaterial({ map: asphaltTex(), color: 0x4a5072, roughness: .55, metalness: .15 }));
   roads.material.map.wrapS = roads.material.map.wrapT = THREE.RepeatWrapping; roads.receiveShadow = true; scene.add(roads);
+  // after-rain asphalt: shiny puddles reflect the city
+  const wet = wetRoughnessTex(); wet.wrapS = wet.wrapT = THREE.RepeatWrapping; wet.repeat.set(.35, .35);
+  Object.assign(roads.material, { roughnessMap: wet, roughness: 1, metalness: .2, color: new THREE.Color(0x454c70) });
   scene.add(new THREE.Mesh(mergeGeometries(marks), new THREE.MeshStandardMaterial({ color: 0xc9cfe0, roughness: .5, emissive: 0x2a3050 })));
   const kerb = new THREE.Mesh(mergeGeometries(curbs), clay(0x6c7294, { roughness: .9 })); kerb.receiveShadow = true; scene.add(kerb);
 }
@@ -523,13 +528,20 @@ for (const [x1, z1, x2, z2] of [[-13.5, -7.5, 13.5, 7.5], [-44, -7.5, -18, 7.5],
   buildTrees(scene, pts, rnd);
 }
 /* street lights along the roads near the story, and traffic on every main road */
+const streaks = buildStreaks(scene, 400);
 const lamps = buildStreetLights(scene, ROADS, { every: 9, gapsOf, keep: (x, z) => Math.abs(x) < 62 && z > -46 && z < 34 && !(x > 15 && x < 24 && z > -3 && z < 1) });
 const traffic = buildTraffic(scene, MAIN_ROADS, rnd, {
   perLane: lowPower ? 2 : 3,
   // the delivery truck drives up x = 16 heading +z, then along z = 9 heading -x: keep those lanes clear for it
   skip: (ri, dir) => (ri === 4 && dir > 0) || (ri === 0 && dir < 0),
   obstacle: () => truck.visible ? truck.position : null,
+  streaks,
 });
+/* people walking on the footpaths near the story (more paths near the outlets) */
+const crowd = buildCrowd(scene, [
+  [-30, 9, 30, 9, 1.95], [-30, 9, 30, 9, 1.95], [-30, -11, 30, -11, 1.95], [-30, -11, 30, -11, 1.95],
+  [-16, -30, -16, 8, 1.95], [16, -30, 16, 8, 1.95], [-46, -33, 46, -33, 1.95], [-48, -30, -48, 8, 1.95], [48, -30, 48, 8, 1.95],
+], rnd, lowPower ? 10 : 22);
 
 /* ribbon outline (draw-on line on the ground) */
 function roundRectPts(x1, z1, x2, z2, r, n = 260) {
@@ -1123,8 +1135,13 @@ function update(dt, now) {
   outlet.scale.y = b1k; pharmacy.scale.y = b1k; cafe.scale.y = b1k;
 
   /* traffic, street lights, people */
+  streaks.begin(camera);
   traffic.update(Math.min(dt, .1), clamp01(ik * 1.3));
+  for (const L of lamps.lights) streaks.add(L.x, L.z, 2.4, 0xffc98a, city, .6);
+  streaks.end();
   lamps.setLevel(city);
+  crowd.update(Math.min(dt, .1), clamp01(ik * 1.3));
+  skyX.update(Math.min(dt, .1), S.dusk);
   dockPoolMat.opacity = .55 * city; dockLampMat.color.setRGB(2.6, 2.5, 2.2).multiplyScalar(Math.max(.1, city));
   for (const p of PEOPLE) animatePerson(p, time);
   sound.update(S, dt, { city, time });
@@ -1310,13 +1327,16 @@ function update(dt, now) {
 }
 
 /* adaptive quality: if frames are slow on this device, drop bloom, then shadows */
-let qN = 0, qSum = 0, qLevel = 0;
+let qN = 0, qSum = 0, qLevel = 0, qWarm = 0, qSlow = 0;
 function quality(ms) {
   if (qLevel >= 2 || document.visibilityState !== 'visible' || ms > 250) return;
+  if (qWarm < 150) { qWarm++; return; }   // skip the first frames: shaders are still compiling and the intro is loading
   qN++; qSum += ms;
   if (qN < 45) return;
   const avg = qSum / qN; qN = 0; qSum = 0;
-  if (avg < 26) return;
+  if (avg < 26) { qSlow = 0; return; }
+  if (++qSlow < 2) return;   // only step down after two slow stretches in a row, not one hiccup
+  qSlow = 0;
   qLevel++;
   if (qLevel === 1 && composer) { composer = null; }
   else if (has3D) { renderer.shadowMap.enabled = false; moon.castShadow = false; renderer.setPixelRatio(1); renderer.setSize(W, H); scene.traverse(o => { if (o.material) [].concat(o.material).forEach(m => { m.needsUpdate = true; }); }); qLevel = 2; }
@@ -1328,12 +1348,14 @@ function frame(now) {
   quality(raw);
   update(dt, now);
   if (!has3D) return;
+  if (renderer.shadowMap.enabled) renderer.shadowMap.needsUpdate = (shadowTick = !shadowTick);
   if (composer) composer.render(); else renderer.render(scene, camera);
 }
+let shadowTick = false;
 requestAnimationFrame(frame);
 window.__S = S;
 window.__dbg = { renderer, scene, camera, get composer() { return composer; }, set composer(v) { composer = v; }, moon, update,
-  snap(n = 40) { for (let i = 0; i < n; i++) { time += .1; lastDash = 0; update(.1, performance.now() + i * 100); } if (composer) composer.render(); else renderer.render(scene, camera); } };
+  snap(n = 40) { for (let i = 0; i < n; i++) { time += .1; lastDash = 0; update(.1, performance.now() + i * 100); } renderer.shadowMap.needsUpdate = true; if (composer) composer.render(); else renderer.render(scene, camera); } };
 
 addEventListener('resize', () => {
   W = innerWidth; H = innerHeight; portrait = W / H < .9;
