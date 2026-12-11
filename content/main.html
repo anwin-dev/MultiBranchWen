@@ -152,7 +152,60 @@
         <p class="kicker"><b>12</b>Get started</p>
         <h2>Ready to run every branch from one place?</h2>
         <p>See it working with your own products and branches.</p>
-        <div class="btns"><a class="btn pri magnet" href="#demo">Book a demo</a><a class="btn ghost" href="#demo">Start free trial</a></div>
+        <div class="setup" hidden>
+          <div class="su-step" data-step="build">
+            <p class="su-h">Build your setup <span class="su-hint">The city changes to match.</span></p>
+            <div class="su-row">
+              <span class="su-l" id="su-lb">Branches</span>
+              <div class="stepper" role="group" aria-labelledby="su-lb">
+                <button type="button" data-k="branches" data-d="-1" aria-label="Fewer branches">−</button>
+                <output data-v="branches" aria-live="polite">4</output>
+                <button type="button" data-k="branches" data-d="1" aria-label="More branches">+</button>
+              </div>
+            </div>
+            <div class="su-row">
+              <span class="su-l" id="su-lc">Billing counters per branch</span>
+              <div class="stepper" role="group" aria-labelledby="su-lc">
+                <button type="button" data-k="counters" data-d="-1" aria-label="Fewer counters">−</button>
+                <output data-v="counters" aria-live="polite">3</output>
+                <button type="button" data-k="counters" data-d="1" aria-label="More counters">+</button>
+              </div>
+            </div>
+            <div class="su-types">
+              <span class="su-l" id="su-lt">Shop types <small>pick all you run</small></span>
+              <div class="su-chips" role="group" aria-labelledby="su-lt">
+                <button type="button" class="su-chip" data-t="grocery" aria-pressed="true">Supermarket</button>
+                <button type="button" class="su-chip" data-t="pharmacy" aria-pressed="true">Pharmacy</button>
+                <button type="button" class="su-chip" data-t="cafe" aria-pressed="true">Cafe</button>
+                <button type="button" class="su-chip" data-t="bakery" aria-pressed="false">Bakery</button>
+                <button type="button" class="su-chip" data-t="fashion" aria-pressed="false">Fashion</button>
+                <button type="button" class="su-chip" data-t="electronics" aria-pressed="false">Electronics</button>
+              </div>
+            </div>
+            <p class="su-sum" aria-live="polite"></p>
+            <div class="btns"><button type="button" class="btn pri magnet su-next">Book a demo with this setup</button><a class="btn ghost" href="#demo">Start free trial</a></div>
+          </div>
+          <!-- Demo requests: set data-whatsapp (number with country code, digits only, e.g. 919800000000) and/or data-email -->
+          <form class="su-step su-form" data-step="form" data-whatsapp="918086136588" data-email="" hidden novalidate>
+            <p class="su-h">Book your demo</p>
+            <p class="su-sum su-sum-f"></p>
+            <label class="su-f"><span>Your name</span><input name="name" type="text" autocomplete="name" required maxlength="80"></label>
+            <label class="su-f"><span>Business name</span><input name="business" type="text" autocomplete="organization" maxlength="100"></label>
+            <div class="su-2">
+              <label class="su-f"><span>Phone</span><input name="phone" type="tel" autocomplete="tel" inputmode="tel" required maxlength="20"></label>
+              <label class="su-f"><span>City</span><input name="city" type="text" autocomplete="address-level2" maxlength="60"></label>
+            </div>
+            <p class="su-err" role="alert"></p>
+            <div class="btns"><button type="submit" class="btn pri su-send">Send request</button><button type="button" class="btn ghost su-back">Back</button></div>
+            <p class="su-fine">We use these details only to arrange your demo.</p>
+          </form>
+          <div class="su-step su-done" data-step="done" hidden tabindex="-1">
+            <p class="su-h">Thanks, we’ll be in touch</p>
+            <p class="su-done-t"></p>
+            <div class="btns"><button type="button" class="btn ghost su-again">Change my setup</button></div>
+          </div>
+        </div>
+        <div class="btns su-plain"><a class="btn pri magnet" href="#demo">Book a demo</a><a class="btn ghost" href="#demo">Start free trial</a></div>
       </div></div>
     </section>
   </div>

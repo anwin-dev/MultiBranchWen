@@ -911,6 +911,7 @@ const b1Mats = [...pharmacy.userData.mats, ...cafe.userData.mats];
 const outline1 = ribbon(roundRectPts(-12.8, -6.6, 12.8, 6.6, 1.8), .24, .06, new THREE.MeshBasicMaterial({ color: new THREE.Color(0x10ccf9).multiplyScalar(2), toneMapped: false, side: THREE.DoubleSide }));
 scene.add(outline1);
 const b1Icons = [heroIcon, pharmacy.userData.icon, cafe.userData.icon];
+const B1_ALT = [];   // shops the setup builder puts beside the first outlet in place of the pharmacy and cafe
 
 /* ---------- branches that drop in from the sky ---------- */
 const BRANCHES = [
@@ -925,7 +926,7 @@ const BRANCHES = [
   const lot = ribbon(roundRectPts(b.c.x - 12.8, b.c.z - 6.6, b.c.x + 12.8, b.c.z + 6.6, 1.8), .24, .06, lotMat); scene.add(lot);
   const dust = new THREE.Mesh(new THREE.RingGeometry(.9, 1, 64), new THREE.MeshBasicMaterial({ color: new THREE.Color(0x9fdcff).multiplyScalar(1.6), toneMapped: false, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false }));
   dust.rotation.x = -Math.PI / 2; dust.position.set(b.c.x, .1, b.c.z); scene.add(dust);
-  return { ...b, grp, shops, mats, lotMat, dust, lit: 0, landed: false, name: BR_NAMES[bi + 1] };
+  return { ...b, grp, shops, mats, lotMat, dust, lit: 0, landed: false, name: BR_NAMES[bi + 1], orig: shops.slice(), cache: {}, keep: true, keepK: 1 };
 });
 
 /* ---------- warehouse (Warehouse Daddy) ---------- */
@@ -1150,6 +1151,8 @@ const C = {
   c11: { cx: 3.8, cy: 21.6, cz: 5.6, lx: .4, ly: 18.9, lz: -6.2, rot: 0, sx: -1 },
   c12: { cx: 44, cy: 26, cz: 52, lx: -6, ly: 2, lz: -10, rot: .12, sx: 0 },
 };
+/* with the setup builder the last panel sits on the right, so the city stays in view on the left */
+if (document.querySelector('#demo .setup')) { C.c12.sx = -1; C.c12.cx = 40; C.c12.cz = 56; document.querySelector('#demo').dataset.side = 'right'; }
 const tl = gsap.timeline({ paused: true, defaults: { ease: 'none' } });
 const cam = (k, t, d) => tl.to(S, { ...k, duration: d, ease: 'power2.inOut' }, t);
 const to = (p, t, d = .2, ease = 'power1.inOut') => tl.to(S, { ...p, duration: d, ease }, t);
@@ -1392,6 +1395,109 @@ if (askEl && has3D) {
   }
 }
 
+/* 12 build your own setup: the visitor's branches, counters and shop types rebuild the city live and
+   travel with their demo request. Scrolling back up the story brings the story's own city back. */
+const setupEl = document.querySelector('#demo .setup');
+if (setupEl) {
+  const demoSec = setupEl.closest('.ch');
+  setupEl.hidden = false; demoSec.querySelector('.su-plain')?.remove(); demoSec.classList.add('has-setup');
+  if (!has3D) setupEl.querySelector('.su-hint').hidden = true;
+  const SU = { branches: 4, counters: 3, types: ['grocery', 'pharmacy', 'cafe'] };
+  const LIM = { branches: [1, 50], counters: [1, 20] };
+  const TYPE_NAME = { grocery: 'Supermarket', pharmacy: 'Pharmacy', cafe: 'Cafe', bakery: 'Bakery', fashion: 'Fashion', electronics: 'Electronics' };
+  const ALL_NAMES = ['Kochi', ...BRANCHES.map(b => b.name)];
+  let touched = false, inDemo = false, suVis = 0;
+  const pl = (n, one, many) => `${n.toLocaleString('en-IN')} ${n === 1 ? one : many}`;
+  const summary = () => `${pl(SU.branches, 'branch', 'branches')} · ${pl(SU.counters, 'billing counter', 'billing counters')} each (${(SU.branches * SU.counters).toLocaleString('en-IN')} in all) · ${SU.types.map(t => TYPE_NAME[t]).join(', ')}`;
+
+  /* ---- the city ---- */
+  const SLOT_ORDER = [1, 0, 2];   // fill the middle plot first, then left, then right
+  const wanted = bi => { const T = SU.types, out = [null, null, null]; for (let m = 0; m < Math.min(3, T.length); m++) out[SLOT_ORDER[m]] = T[(m + bi) % T.length]; return out; };
+  const dropIn = sh => { if (!reduce) gsap.fromTo(sh.position, { y: 7 }, { y: 0, duration: .7, ease: 'bounce.out' }); };
+  const b1Cache = {};
+  function setFirst(types) {   // the first branch keeps its outlet in the middle; the side plots change
+    const pick = (slot, t, orig) => {
+      if (!t) return null; if (t === orig.userData.type) return orig;
+      return b1Cache[slot + ':' + t] ||= (() => { const sh = makeShop(t); sh.position.copy(orig.position); scene.add(sh); B1_ALT.push(sh); return sh; })();
+    };
+    const L = pick(0, types[0], pharmacy), R = pick(2, types[2], cafe);
+    for (const sh of [pharmacy, cafe, ...B1_ALT]) { const on = sh === L || sh === R; if (on && !sh.visible) dropIn(sh); sh.visible = on; }
+    b1Mats.length = 0; for (const sh of [L, R]) if (sh) b1Mats.push(...sh.userData.mats);
+    b1Icons[1] = (L || pharmacy).userData.icon; b1Icons[2] = (R || cafe).userData.icon;
+    for (const sh of [pharmacy, cafe, ...B1_ALT]) sh.userData.icon.scale.setScalar(sh.visible ? 1.5 : .001);
+  }
+  function setBranch(b, types) {
+    const next = types.map((t, j) => {
+      if (!t) return null; if (b.orig[j].userData.type === t) return b.orig[j];
+      return b.cache[j + ':' + t] ||= (() => { const sh = makeShop(t); sh.position.set((j - 1) * 8.6, 0, 0); b.grp.add(sh); return sh; })();
+    });
+    for (const sh of [...b.orig, ...Object.values(b.cache)]) { const on = next.includes(sh); if (on && !sh.visible && b.grp.visible) dropIn(sh); sh.visible = on; }
+    b.shops = next.filter(Boolean); b.mats = b.shops.flatMap(sh => sh.userData.mats);
+  }
+  function apply() {
+    const on = inDemo && touched;
+    setFirst(on ? wanted(0) : ['pharmacy', 'grocery', 'cafe']);
+    BRANCHES.forEach((b, bi) => { setBranch(b, on ? wanted(bi + 1) : b.types); b.keep = !on || bi + 2 <= SU.branches; });
+    setupEl.querySelectorAll('.su-sum').forEach(el => { el.textContent = summary(); });
+    brLabs.forEach(L => { L.sv.textContent = pl(SU.counters, 'counter', 'counters'); });
+    const more = SU.branches - 4; moreLab.sv.textContent = more > 0 ? `+${pl(more, 'more branch', 'more branches')}` : '';
+  }
+  /* labels over each branch while the builder is on screen */
+  const BR_POS = [V(0, 6.2, 1.5), ...BRANCHES.map(b => V(b.c.x, 6.2, b.c.z + 1.5))];
+  const brLabs = BR_POS.map((p, i) => {
+    const L = label(`<span class="dot"></span>${ALL_NAMES[i]} <small class="sv"></small>`, 'cyan', p, () => suVis * (i === 0 ? 1 : BRANCHES[i - 1].keepK > .9 ? BRANCHES[i - 1].lit : 0));
+    L.sv = L.el.querySelector('.sv'); return L;
+  });
+  const moreLab = label(`${IC.key}<span class="sv"></span>`, 'ok', V(-15, 5, -38), () => suVis * (SU.branches > 4 ? 1 : 0));
+  moreLab.sv = moreLab.el.querySelector('.sv');
+  gsap.ticker.add((t, dms) => { suVis += ((inDemo ? 1 : 0) - suVis) * Math.min(1, (dms / 1000) * 4); });
+  ScrollTrigger.create({ trigger: demoSec, start: 'top 45%', end: 'bottom top', onToggle: st => { inDemo = st.isActive; apply(); } });
+
+  /* ---- the controls ---- */
+  const outs = { branches: setupEl.querySelector('[data-v=branches]'), counters: setupEl.querySelector('[data-v=counters]') };
+  const steppers = [...setupEl.querySelectorAll('.stepper button')];
+  const syncSteppers = () => {
+    for (const k in outs) outs[k].textContent = SU[k];
+    steppers.forEach(btn => { const k = btn.dataset.k, d = +btn.dataset.d; btn.disabled = d < 0 ? SU[k] <= LIM[k][0] : SU[k] >= LIM[k][1]; });
+  };
+  steppers.forEach(btn => btn.addEventListener('click', () => {
+    const k = btn.dataset.k; SU[k] = Math.min(LIM[k][1], Math.max(LIM[k][0], SU[k] + +btn.dataset.d));
+    touched = true; syncSteppers(); apply();
+  }));
+  const chips = [...setupEl.querySelectorAll('.su-chip')];
+  chips.forEach(ch => ch.addEventListener('click', () => {
+    const on = ch.getAttribute('aria-pressed') === 'true';
+    if (on && chips.filter(c => c.getAttribute('aria-pressed') === 'true').length === 1) { if (!reduce) gsap.fromTo(ch, { x: -4 }, { x: 0, duration: .4, ease: 'elastic.out(1, .3)' }); return; }   // keep at least one
+    ch.setAttribute('aria-pressed', String(!on));
+    SU.types = chips.filter(c => c.getAttribute('aria-pressed') === 'true').map(c => c.dataset.t);
+    touched = true; apply();
+  }));
+  syncSteppers(); apply();
+
+  /* ---- the demo request ---- */
+  const steps = [...setupEl.querySelectorAll('.su-step')], form = setupEl.querySelector('.su-form'), err = form.querySelector('.su-err');
+  const show = name => { steps.forEach(st => { st.hidden = st.dataset.step !== name; }); };
+  setupEl.querySelector('.su-next').addEventListener('click', () => { touched = true; apply(); show('form'); form.querySelector('input').focus({ preventScroll: true }); });
+  form.querySelector('.su-back').addEventListener('click', () => { show('build'); setupEl.querySelector('.su-next').focus({ preventScroll: true }); });
+  setupEl.querySelector('.su-again').addEventListener('click', () => { show('build'); });
+  form.addEventListener('submit', e => {
+    e.preventDefault(); err.textContent = '';
+    const f = Object.fromEntries(new FormData(form).entries());
+    for (const k in f) f[k] = String(f[k]).trim();
+    if (!f.name) { err.textContent = 'Please add your name.'; form.querySelector('[name=name]').focus(); return; }
+    if (f.phone.replace(/\D/g, '').length < 8) { err.textContent = 'Please add a phone number we can call.'; form.querySelector('[name=phone]').focus(); return; }
+    const text = ['Demo request', `Name: ${f.name}`, f.business && `Business: ${f.business}`, `Phone: ${f.phone}`, f.city && `City: ${f.city}`,
+      `Setup: ${summary()}`].filter(Boolean).join('\n');
+    const wa = (form.dataset.whatsapp || '').replace(/\D/g, ''), mail = (form.dataset.email || '').trim();
+    let how = '';
+    if (wa) { window.open(`https://wa.me/${wa}?text=${encodeURIComponent(text)}`, '_blank', 'noopener'); how = 'WhatsApp'; }
+    else if (mail) { location.href = `mailto:${mail}?subject=${encodeURIComponent('Demo request: ' + (f.business || f.name))}&body=${encodeURIComponent(text)}`; how = 'your email app'; }
+    else { console.warn('[demo] no destination: set data-whatsapp or data-email on the demo form'); err.textContent = 'Sorry, demo requests can’t be sent from this page yet.'; return; }
+    setupEl.querySelector('.su-done-t').textContent = `Your request is ready in ${how}, with your setup (${summary()}). Press send there to finish.`;
+    show('done'); setupEl.querySelector('.su-done').focus({ preventScroll: true });
+  });
+}
+
 let storyOn = true;
 ScrollTrigger.create({ trigger: storyEl, start: 'top bottom', end: 'bottom top', onToggle: st => { storyOn = st.isActive; } });
 ScrollTrigger.create({ trigger: storyEl, start: 'bottom 60%', onEnter: () => rail.classList.add('off'), onLeaveBack: () => rail.classList.remove('off') });
@@ -1471,7 +1577,7 @@ function update(dt, now) {
   whSignMat.emissiveIntensity = 1.4 * city;
   filler.scale.y = Math.max(.001, smooth(clamp01(ik * 1.6)));
   const b1k = Math.max(.001, smooth(clamp01(ik * 1.6 - .25)));
-  outlet.scale.y = b1k; pharmacy.scale.y = b1k; cafe.scale.y = b1k;
+  outlet.scale.y = b1k; pharmacy.scale.y = b1k; cafe.scale.y = b1k; for (const sh of B1_ALT) sh.scale.y = b1k;
 
   /* traffic, street lights, people */
   streaks.begin(camera);
@@ -1586,7 +1692,8 @@ function update(dt, now) {
   /* 07 growth */
   let nLit = 1;
   BRANCHES.forEach((b, bi) => {
-    const d = S['drop' + (bi + 1)];
+    b.keepK += ((b.keep ? 1 : 0) - b.keepK) * Math.min(1, dt * (reduce ? 60 : 2.6));
+    const d = S['drop' + (bi + 1)] * b.keepK;
     b.grp.visible = d > .001; b.grp.position.y = (1 - d) * 30;
     const target = d > .995 ? 1 : 0; b.lit += (target - b.lit) * Math.min(1, dt * (reduce ? 60 : 3));
     if (d > .995) nLit++;
