@@ -2629,7 +2629,7 @@ const appEls = [...document.querySelectorAll('.app')];
 /* The track slides sideways as you scroll, but pauses on some panels for a few scroll steps while
    that panel's screen walks through its bullets (Owner: guided zoom; Outlet: the till acts them out).
    One scroll value drives it all, mapped by hand: [slide][hold][slide][hold][slide]. */
-const holds = [['owner', ownerGuide], ['till', tillGuide], ['web', webGuide]].map(([k, make]) => {
+const holds = [['owner', ownerGuide], ['wh', whGuide], ['till', tillGuide], ['web', webGuide]].map(([k, make]) => {
   const a = document.querySelector(`.app[data-app="${k}"]`), g = a && make(a);
   return g ? { a, g } : null;
 }).filter(Boolean);
@@ -2797,6 +2797,75 @@ function ownerGuide(app) {
       if (i === 2) cats.forEach((p, j) => p.classList.toggle('in', t > .08 + j * .22));
       if (i === 3) { const c = Math.floor(e * 6.99); cells.forEach(x => x.classList.toggle('on', +x.dataset.c < c)); pay.classList.toggle('in', t > .8); }
       if (i === 4) { fin.forEach((x, j) => { const r = t > .2 + j * .2; x.textContent = r ? 'Ready to file' : 'Preparing'; x.classList.toggle('ok', r); }); const b = clamp01((t - .3) / .55); k('bank').textContent = Math.round(148 * b); bankBar.style.width = b * 148 / 150 * 100 + '%'; }
+    },
+  };
+}
+
+/* Warehouse panel: each scroll step lights the toolbar button where that job lives in the real
+   Warehouse Daddy screen (1920x1032, public/screens/warehouse-home.webp), dims the screen and opens a
+   small panel acting the bullet out: a purchase received, put away and counted; a transfer picked and
+   delivered; outlet requests answered; labels, an expense, a report and a notification; and a role the
+   owner set, with one action it is not allowed. Products, codes and numbers are sample data. */
+function whGuide(app) {
+  const scr = app.querySelector('.scr.shot'), img = scr?.querySelector('img');
+  if (!img || !app.querySelector('.app-copy li')) return null;
+  const W = 1920, Hh = 1032;
+  const bl = stepBullets(app);
+  const inner = document.createElement('div'); inner.className = 'shot-in wh-fx';
+  img.replaceWith(inner); inner.append(img);
+  const RINGS = [
+    [[476, 90, 558, 168], [197, 90, 279, 168]],                        // Purchase entry + Inventory
+    [[662, 90, 744, 168]],                                              // Transfer
+    [[755, 90, 837, 168]],                                              // Requests
+    [[569, 90, 651, 168], [383, 90, 465, 168], [1624, 34, 1666, 74]],   // Expenses, Reports, notifications
+    [[1716, 34, 1902, 76], [140, 1003, 324, 1027]],                     // signed-in role, status bar role
+  ];
+  const ITEMS = [['Basmati rice 5 kg', 40], ['Toor dal 1 kg', 60], ['Sunflower oil 1 L', 48]];
+  const STAGES = ['Picked', 'Packed', 'Sent', 'Delivered'];
+  const fx = document.createElement('div'); fx.className = 'ofx wfx'; fx.setAttribute('aria-hidden', 'true');
+  fx.innerHTML = `<div class="odim"></div>
+    <div class="op wp-recv" data-step="0"><header><b>Purchase entry · PE-0412</b><small>Receiving</small></header>
+      <div class="wp-rows">${ITEMS.map(([n, q]) => `<p data-q="${q}"><span>${n}</span><b><span>0</span>/${q}</b></p>`).join('')}</div>
+      <p class="wp-tag"><span>Put away</span><b>Rack B-04</b></p>
+      <p class="wp-tag g"><span>Stock count · Aisle 3</span><b><span data-k="count">0</span> counted · 0 missing</b></p></div>
+    <div class="op wp-tr" data-step="1"><header><b>Transfer TR-118</b><small>To Vaikom outlet</small></header>
+      <div class="wp-pipe"><s></s><i class="wp-van"></i>${STAGES.map(s => `<span>${s}</span>`).join('')}</div>
+      <div class="wp-rows"><p><span>Items</span><b>86</b></p><p><span>Cartons</span><b>6</b></p></div></div>
+    <div class="op wp-req" data-step="2"><header><b>Requests from outlets</b><small><span data-k="open">2</span> open</small></header>
+      <div class="wp-rq"><div><b>Kottayam 1</b><small>Sugar 1 kg × 24</small></div><em class="op-btn">Send</em></div>
+      <div class="wp-rq"><div><b>Pala</b><small>Tea 500 g × 12</small></div><em class="op-btn">Send</em></div></div>
+    <div class="op wp-back" data-step="3"><header><b>Back office</b></header>
+      <div class="wp-list"><p><em class="t1">Labels</em><span>Printing 24 barcode labels</span></p>
+      <div class="wp-labels"><i></i><i></i><i></i><i></i></div>
+      <p><em class="t2">Expense</em><span>Loading charges · ₹850 added</span></p>
+      <p><em class="t3">Report</em><span>Stock value report is ready</span></p>
+      <p><em class="t4">Alert</em><span>New stock request from Ettumanoor</span></p></div></div>
+    <div class="op wp-role" data-step="4"><header><b>Your role · Warehouse manager</b><small>Set by the owner</small></header>
+      <div class="wp-perm"><p><span>Receive stock</span><em class="y">Allowed</em></p><p><span>Send transfers</span><em class="y">Allowed</em></p>
+      <p><span>Answer requests</span><em class="y">Allowed</em></p><p class="wp-x"><span>Change selling prices</span><em class="n">Owner only</em></p></div>
+      <p class="wp-note">Not allowed for this role</p></div>`;
+  inner.append(fx);
+  RINGS.forEach((rs, i) => rs.forEach(b => { const r = document.createElement('i'); r.className = 'hl'; r.dataset.step = i; box(r, b, W, Hh); fx.append(r); }));
+  const parts = [...fx.querySelectorAll('[data-step]')], k = n => fx.querySelector(`[data-k="${n}"]`);
+  const rows = [...fx.querySelectorAll('.wp-recv .wp-rows p')], tags = [...fx.querySelectorAll('.wp-recv .wp-tag')];
+  const pipe = fx.querySelector('.wp-pipe'), stages = [...pipe.querySelectorAll('span')];
+  const rqs = [...fx.querySelectorAll('.wp-rq')], back = [...fx.querySelectorAll('.wp-list p')], labels = [...fx.querySelectorAll('.wp-labels i')];
+  const deny = fx.querySelector('.wp-x'), note = fx.querySelector('.wp-note');
+  const n = Math.min(RINGS.length, bl.lis.length);
+  return {
+    steps: n, onPick: bl.onPick,
+    set(g) {
+      const f = Math.min(n - .001, g * n), i = g <= 0 ? -1 : Math.floor(f), t = clamp01(f - Math.max(0, i));
+      if (bl.show(i)) { parts.forEach(p => p.classList.toggle('on', +p.dataset.step === i)); inner.classList.toggle('dim', i >= 0); }
+      if (i === 0) {
+        rows.forEach((r, j) => { const e = clamp01((t - j * .14) / .16), q = +r.dataset.q; r.querySelector('b span').textContent = Math.round(q * e); r.classList.toggle('ok', e >= 1); });
+        tags[0].classList.toggle('in', t > .5); tags[1].classList.toggle('in', t > .66);
+        k('count').textContent = Math.round(312 * clamp01((t - .66) / .2));
+      }
+      if (i === 1) { const p = clamp01(t / .8); pipe.style.setProperty('--p', p); stages.forEach((s, j) => s.classList.toggle('on', p >= j / 3 - .001)); }
+      if (i === 2) { rqs.forEach((r, j) => { const ok = t > .3 + j * .3; r.classList.toggle('ok', ok); r.querySelector('.op-btn').textContent = ok ? `✓ On TR-${119 + j}` : 'Send'; }); k('open').textContent = rqs.filter(r => !r.classList.contains('ok')).length; }
+      if (i === 3) { back.forEach((p, j) => p.classList.toggle('in', t > .05 + j * .18)); labels.forEach((l, j) => l.classList.toggle('in', t > .1 + j * .05)); }
+      if (i === 4) { const tried = t > .5; deny.classList.toggle('try', tried); note.classList.toggle('in', tried); }
     },
   };
 }
