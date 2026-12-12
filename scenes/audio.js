@@ -480,6 +480,9 @@ export function createSound({ button, narration = true, ambience = true, askText
   function bed(k) { bedK = k; if (ctx && ambience) { const t = ctx.currentTime; amb.gain.cancelScheduledValues(t); amb.gain.setTargetAtTime((voSrc ? .22 : .55) * k, t, .6); } }
   return {
     update, setChapter, enable, disable, hush, thunder, cue, pattas, prepFest, bed, get on() { return on; },
+    // narration status, for the auto-scroll tour: is chapter i's line playing?
+    voBusy: i => !!voSrc && voIdx === i,
+    narrates: () => narration && on && started,
     // for other sound makers on the page: they share this context and the on/off fade
     get ctx() { return ctx; },
     get live() { return on && started && !!ctx && ctx.state === 'running'; },

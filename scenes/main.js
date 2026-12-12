@@ -4,6 +4,7 @@
 // the code body below is unchanged from the original <script> tags.
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
+import { Flip } from 'gsap/Flip';
 import Lenis from 'lenis';
 import * as THREE from 'three';
 import qrcode from 'qrcode-generator';
@@ -20,6 +21,7 @@ import {
   nightEnvScene, wetRoughnessTex, buildStreaks, buildSkyExtras, buildCrowd, pavingTex, groundTex, packTex, PACKS, buildRain,
 } from './models.js';
 import { createSound } from './audio.js';
+import { createTour, lightsStops } from './tour.js';
 import { buildFestival, FESTS } from './festival.js';
 
 export default async function init() {
@@ -27,7 +29,7 @@ export default async function init() {
 Object.assign(window, { gsap, ScrollTrigger, Lenis });
 
 // ---- original <script type="module"> ----
-gsap.registerPlugin(ScrollTrigger);
+gsap.registerPlugin(ScrollTrigger, Flip);
 const root = document.documentElement;
 const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const mobileQ = matchMedia('(max-width: 820px)');
@@ -1303,6 +1305,15 @@ const sound = createSound({ button: document.querySelector('.snd') });
 chs.forEach((c, ci) => {
   const a = document.createElement('a'); a.href = '#' + c.id; a.innerHTML = `<span>${c.dataset.title}</span><i></i>`; rail.appendChild(a);
   ScrollTrigger.create({ trigger: c, start: 'top 50%', end: 'bottom 50%', toggleClass: { targets: a, className: 'on' }, onToggle: st => { if (st.isActive) sound.setChapter(ci); } });
+});
+
+/* auto-scroll: plays the story chapter by chapter (waiting for each narrator line), then the 87,000 lights */
+createTour({
+  button: document.querySelector('.tour'), lenis, sound,
+  stops: () => [
+    ...chs.map((c, i) => ({ y: () => chapterY(i), text: c.querySelector('.pc'), vo: i })),
+    ...(document.querySelector('.lt') ? lightsStops(document.querySelector('.lt')) : []),
+  ],
 });
 
 /* 11 voice: the visitor asks their own question, by voice or by typing.
@@ -2611,22 +2622,344 @@ addEventListener('resize', () => {
     if (!inF && r() < .5) svg += `<rect x="${i}" y="${j}" width="1" height="1" fill="#0b0d2a"/>`;
   }
   for (const [fx, fy] of [[0, 0], [18, 0], [0, 18]]) svg += `<rect x="${fx}" y="${fy}" width="7" height="7" fill="#0b0d2a"/><rect x="${fx + 1}" y="${fy + 1}" width="5" height="5" fill="#fff"/><rect x="${fx + 2}" y="${fy + 2}" width="3" height="3" fill="#0b0d2a"/>`;
-  mqr.innerHTML = svg + '</svg>';
+  if (mqr) mqr.innerHTML = svg + '</svg>';
 }
 const track = document.querySelector('.apps-track');
-const appsTween = gsap.to(track, {
-  x: () => -(track.scrollWidth - innerWidth), ease: 'none',
-  scrollTrigger: { trigger: '.apps', start: 'top top', end: () => '+=' + (track.scrollWidth - innerWidth), pin: true, scrub: reduce ? false : 1, invalidateOnRefresh: true },
+const appEls = [...document.querySelectorAll('.app')];
+/* The track slides sideways as you scroll, but pauses on some panels for a few scroll steps while
+   that panel's screen walks through its bullets (Owner: guided zoom; Outlet: the till acts them out).
+   One scroll value drives it all, mapped by hand: [slide][hold][slide][hold][slide]. */
+const holds = [['owner', ownerGuide], ['till', tillGuide], ['web', webGuide]].map(([k, make]) => {
+  const a = document.querySelector(`.app[data-app="${k}"]`), g = a && make(a);
+  return g ? { a, g } : null;
+}).filter(Boolean);
+const AP = { p: 0 };
+const travel = () => Math.max(0, track.scrollWidth - innerWidth);
+const holdLen = h => innerHeight * h.g.steps * .6;
+const holdsTotal = () => holds.reduce((t, h) => t + holdLen(h), 0);
+const panelX = a => Math.min(a.offsetLeft - track.offsetLeft, travel());
+function mapScroll(s) {
+  let acc = 0, x = null;
+  for (const h of holds) {
+    const O = panelX(h.a), H = holdLen(h), start = O + acc;
+    if (x === null) { if (s < start) x = s - acc; else if (s < start + H) x = O; }
+    h.g.set(H ? clamp01((s - start) / H) : 0);
+    acc += H;
+  }
+  return x ?? s - acc;
+}
+const appFx = appEls.map(a => {
+  const dev = a.querySelector('.dev'), lid = a.querySelector('.laptop .scr');
+  return {
+    a,
+    dev: gsap.fromTo(dev, { rotateY: -42, rotateX: 16, scale: .74, opacity: .15, x: 120 }, { rotateY: 0, rotateX: 0, scale: 1, opacity: 1, x: 0, ease: 'none', paused: true }),
+    copy: gsap.from(a.querySelectorAll('.app-copy > p, .app-copy > h3, .app-copy li'), { y: 22, opacity: 0, stagger: .05, ease: 'power2.out', paused: true }),
+    // the laptop lid opens from shut as the panel slides in, then the screen powers on
+    lid: lid ? gsap.fromTo(lid, { rotateX: -86 }, { rotateX: 0, ease: 'power1.out', paused: true }) : null,
+    lidEl: lid,
+  };
 });
+/* each panel has its own colours; as the track slides, the background blends from one panel's palette to the next */
+const appsSec = document.querySelector('.apps');
+const APAL = {
+  intro: { b1: '#0b0836', b2: '#1d1270', g1: '#4264d6', g2: '#10ccf9', gx: 26, gy: 40 },
+  owner: { b1: '#0a1452', b2: '#2442a8', g1: '#4264d6', g2: '#10ccf9', gx: 70, gy: 46 },
+  wh:    { b1: '#03222a', b2: '#0f5566', g1: '#267d95', g2: '#10ccf9', gx: 70, gy: 46 },
+  till:  { b1: '#04210f', b2: '#0b5525', g1: '#0baa16', g2: '#f4da07', gx: 70, gy: 46 },
+  web:   { b1: '#150a4a', b2: '#123f86', g1: '#10ccf9', g2: '#f4da07', gx: 70, gy: 46 },
+};
+const panels = [document.querySelector('.app-intro'), ...appEls];
+const pals = panels.map(p => APAL[p.dataset.app || 'intro'] || APAL.intro);
+let lastPal = '';
+function paintApps(x) {
+  // a panel keeps its colours while it fills the screen; the blend runs while the next one crosses the right half
+  const half = innerWidth / 2;
+  let i = 0, t = 0;
+  for (let k = 1; k < panels.length; k++) {
+    const u = clamp01((half - (panels[k].offsetLeft - track.offsetLeft - x)) / half);
+    if (u > 0) { i = k - 1; t = u * u * (3 - 2 * u); }
+  }
+  const key = i + ':' + t.toFixed(3);
+  if (key === lastPal) return; lastPal = key;
+  const c = gsap.utils.interpolate(pals[i], pals[i + 1], t);
+  for (const k of ['b1', 'b2', 'g1', 'g2']) appsSec.style.setProperty('--' + k, c[k]);
+  appsSec.style.setProperty('--gx', c.gx + '%'); appsSec.style.setProperty('--gy', c.gy + '%');
+  appsSec.dataset.on = panels[t < .5 ? i : i + 1].dataset.app || 'intro';
+}
+function syncApps() {
+  const vw = innerWidth, x = mapScroll(AP.p * (travel() + holdsTotal()));
+  gsap.set(track, { x: -x });
+  paintApps(x);
+  for (const f of appFx) {
+    const left = f.a.offsetLeft - track.offsetLeft - x;
+    f.dev.progress(clamp01((vw - left) / (.8 * vw)));
+    f.copy.progress(clamp01((.8 * vw - left) / (.5 * vw)));
+    if (f.lid) {
+      const lp = clamp01((.45 * vw - left) / (.4 * vw));
+      f.lid.progress(lp);
+      f.lidEl.classList.toggle('powered', lp > .94);
+    }
+    f.a.classList.toggle('is-live', left < .55 * vw && left + f.a.offsetWidth > .45 * vw);
+  }
+}
+const appsTween = gsap.to(AP, {
+  p: 1, ease: 'none', onUpdate: syncApps,
+  scrollTrigger: { trigger: '.apps', start: 'top top', end: () => '+=' + (travel() + holdsTotal()), pin: true, scrub: reduce ? true : 1, invalidateOnRefresh: true, onRefresh: syncApps },
+});
+// clicking a bullet scrolls to its step
+holds.forEach((h, k) => h.g.onPick(i => {
+  const st = appsTween.scrollTrigger, before = holds.slice(0, k).reduce((t, o) => t + holdLen(o), 0);
+  const s = panelX(h.a) + before + holdLen(h) * (i + .55) / h.g.steps;
+  const y = st.start + s / (travel() + holdsTotal()) * (st.end - st.start);
+  lenis ? lenis.scrollTo(y, { duration: 1.1 }) : scrollTo({ top: y });
+}));
+// clicking or tabbing to a button inside the strip must not scroll the clipped strip itself (older browsers without overflow:clip)
+document.querySelector('.apps')?.addEventListener('scroll', e => { e.currentTarget.scrollLeft = 0; e.currentTarget.scrollTop = 0; });
 gsap.from(splitWords(document.querySelector('.app-intro h2')), { yPercent: 110, stagger: .06, duration: 1.1, ease: 'expo.out', scrollTrigger: { trigger: '.apps', start: 'top 70%' } });
-document.querySelectorAll('.app').forEach(a => {
-  const dev = a.querySelector('.dev');
-  gsap.fromTo(dev, { rotateY: -42, rotateX: 16, scale: .74, opacity: .15, x: 120 }, { rotateY: 0, rotateX: 0, scale: 1, opacity: 1, x: 0, ease: 'none',
-    scrollTrigger: { trigger: a, containerAnimation: appsTween, start: 'left 100%', end: 'left 20%', scrub: true } });
-  gsap.from(a.querySelectorAll('.app-copy > p, .app-copy > h3, .app-copy li'), { y: 22, opacity: 0, stagger: .05, ease: 'power2.out',
-    scrollTrigger: { trigger: a, containerAnimation: appsTween, start: 'left 80%', end: 'left 30%', scrub: true } });
-  ScrollTrigger.create({ trigger: a, containerAnimation: appsTween, start: 'left 55%', end: 'right 45%', toggleClass: { targets: a, className: 'is-live' } });
-});
+
+/* the bullets of a guided panel become buttons that jump to their step */
+function stepBullets(app) {
+  const lis = [...app.querySelectorAll('.app-copy li')];
+  let pick = null, active = -2;
+  lis.forEach((li, i) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'gstep'; b.append(...li.childNodes); li.append(b); b.addEventListener('click', () => pick?.(i)); });
+  app.classList.add('guided');
+  return {
+    lis, onPick(fn) { pick = fn; },
+    show(on) { // returns true when the active step changed
+      if (on === active) return false;
+      active = on;
+      lis.forEach((li, k) => { li.classList.toggle('on', k === on); li.querySelector('.gstep').setAttribute('aria-current', k === on ? 'step' : 'false'); });
+      return true;
+    },
+  };
+}
+function box(el, [x0, y0, x1, y1], W, H) { Object.assign(el.style, { left: x0 / W * 100 + "%", top: y0 / H * 100 + "%", width: (x1 - x0) / W * 100 + "%", height: (y1 - y0) / H * 100 + "%" }); }
+
+/* Owner panel: each scroll step lights the toolbar button where that job lives in the real Owner App,
+   dims the screen and opens a small live panel acting the bullet out: the dashboard ticking up,
+   a new computer being approved, an offer, a purchase order and a dues reminder going out, the week's
+   attendance filling in, the GST and bank work getting ready. Ring positions are pixels in the
+   1600x899 screenshot (public/screens/owner-home.webp). The numbers are sample data. */
+function ownerGuide(app) {
+  const scr = app.querySelector('.scr.shot'), img = scr?.querySelector('img');
+  if (!img || !app.querySelector('.app-copy li')) return null;
+  const W = 1600, Hh = 899;
+  const bl = stepBullets(app);
+  const inner = document.createElement('div'); inner.className = 'shot-in owner-fx';
+  img.replaceWith(inner); inner.append(img);
+  const RINGS = [
+    [[10, 33, 87, 103], [1446, 869, 1519, 898]],                                       // Home + Live
+    [[328, 33, 405, 103], [408, 33, 485, 103]],                                        // Approvals + Branches
+    [[249, 33, 326, 103], [645, 33, 722, 103], [725, 33, 802, 103]],                   // Product, Purchase, Customers
+    [[487, 33, 564, 103], [566, 33, 643, 103]],                                        // Staff + Attendance
+    [[884, 33, 961, 103], [963, 33, 1040, 103], [1446, 52, 1591, 85]],                 // Financials, Reports, GSTIN
+  ];
+  const days = ['M', 'T', 'W', 'T', 'F', 'S'], staff = ['Anu', 'Rahul', 'Fathima', 'Joseph'];
+  const LEAVE = new Set(['1-3', '3-1']);
+  const fx = document.createElement('div'); fx.className = 'ofx'; fx.setAttribute('aria-hidden', 'true');
+  fx.innerHTML = `<div class="odim"></div>
+    <div class="op op-dash" data-step="0"><header><b>All branches · Today</b><span class="op-live">LIVE</span></header>
+      <div class="op-kpis"><div><small>Sales</small><b>₹<span data-k="sales">0</span></b></div><div><small>Bills</small><b data-k="bills">0</b></div><div><small>Outlets live</small><b><span data-k="live">0</span>/12</b></div></div>
+      <div class="op-bars">${[['Vaikom', .92], ['Kottayam', .74], ['Pala', .58], ['Ettumanoor', .46], ['Warehouse', .3]].map(([n, v]) => `<p><span>${n}</span><i style="--v:${v}"></i></p>`).join('')}</div></div>
+    <div class="op op-appr" data-step="1"><header><b>Approvals</b><small>1 waiting</small></header>
+      <div class="op-req"><span class="op-pc"></span><div><b>New computer wants to join</b><small>Counter 3 · Vaikom outlet</small></div><em class="op-btn">Approve</em></div>
+      <div class="op-tree"><span>Head office</span><span>Vaikom outlet</span><span class="op-leaf">Counter 1</span><span class="op-leaf">Counter 2</span><span class="op-leaf op-new">Counter 3</span></div></div>
+    <div class="op op-cat" data-step="2"><header><b>Today's jobs</b></header>
+      <p><em class="t1">Offer</em><span>Buy 2 get 1 on biscuits, live in 12 outlets</span></p>
+      <p><em class="t2">Purchase</em><span>PO-218 sent to supplier · 40 items</span></p>
+      <p><em class="t3">Dues</em><span>Ramesh Stores owes ₹12,400 · reminder sent</span></p></div>
+    <div class="op op-staff" data-step="3"><header><b>Attendance · this week</b></header>
+      <div class="op-grid"><span></span>${days.map(d => `<small>${d}</small>`).join('')}
+      ${staff.map((s, r) => `<span>${s}</span>${days.map((_, c) => `<i data-c="${c}"${LEAVE.has(r + '-' + c) ? ' class="lv"' : ''}></i>`).join('')}`).join('')}</div>
+      <p class="op-pay">Payroll ready for 24 staff</p></div>
+    <div class="op op-fin" data-step="4"><header><b>GST filing centre</b></header>
+      <p><span>GST return · November</span><em data-r="0">Preparing</em></p>
+      <p><span>TDS · this quarter</span><em data-r="1">Preparing</em></p>
+      <div class="op-bank"><span>Bank reconciliation</span><b><span data-k="bank">0</span> of 150 matched</b><i><s></s></i></div></div>`;
+  inner.append(fx);
+  RINGS.forEach((rs, i) => rs.forEach(b => { const r = document.createElement('i'); r.className = 'hl'; r.dataset.step = i; box(r, b, W, Hh); fx.append(r); }));
+  const boot = document.createElement('div'); boot.className = 'boot'; boot.setAttribute('aria-hidden', 'true'); boot.innerHTML = '<span>RT</span>';
+  scr.append(boot);
+  const parts = [...fx.querySelectorAll('[data-step]')], k = n => fx.querySelector(`[data-k="${n}"]`);
+  const inr = n => Math.round(n).toLocaleString('en-IN');
+  const appr = fx.querySelector('.op-appr'), apprBtn = appr.querySelector('.op-btn'), cats = [...fx.querySelectorAll('.op-cat p')];
+  const cells = [...fx.querySelectorAll('.op-grid i')], pay = fx.querySelector('.op-pay');
+  const fin = [...fx.querySelectorAll('.op-fin em')], bankBar = fx.querySelector('.op-bank s');
+  const n = Math.min(RINGS.length, bl.lis.length);
+  return {
+    steps: n, onPick: bl.onPick,
+    set(g) {
+      const f = Math.min(n - .001, g * n), i = g <= 0 ? -1 : Math.floor(f), t = clamp01(f - Math.max(0, i));
+      if (bl.show(i)) { parts.forEach(p => p.classList.toggle('on', +p.dataset.step === i)); inner.classList.toggle('dim', i >= 0); }
+      const e = clamp01(t / .75);
+      if (i === 0) { k('sales').textContent = inr(482560 * e); k('bills').textContent = inr(1286 * e); k('live').textContent = Math.round(12 * e); fx.querySelector('.op-dash').style.setProperty('--g', e); }
+      if (i === 1) { const ok = t > .45; appr.classList.toggle('ok', ok); apprBtn.textContent = ok ? '✓ Approved' : 'Approve'; }
+      if (i === 2) cats.forEach((p, j) => p.classList.toggle('in', t > .08 + j * .22));
+      if (i === 3) { const c = Math.floor(e * 6.99); cells.forEach(x => x.classList.toggle('on', +x.dataset.c < c)); pay.classList.toggle('in', t > .8); }
+      if (i === 4) { fin.forEach((x, j) => { const r = t > .2 + j * .2; x.textContent = r ? 'Ready to file' : 'Preparing'; x.classList.toggle('ok', r); }); const b = clamp01((t - .3) / .55); k('bank').textContent = Math.round(148 * b); bankBar.style.width = b * 148 / 150 * 100 + '%'; }
+    },
+  };
+}
+
+/* Web console panel: a live business tree in the browser that visitors can click (any node opens its
+   numbers), plus three scroll steps: the tree loads with the plan overview, a sign-in on a borrowed
+   laptop with nothing to install, and one sale showing up on web, desktop and mobile at once.
+   All names and numbers are sample data. */
+function webGuide(app) {
+  const scr = app.querySelector('.browser .scr');
+  if (!scr || !app.querySelector('.app-copy li')) return null;
+  const bl = stepBullets(app);
+  const N = [ // id, label, kind, sales, x/y centre in the 600x300 tree, width, parent
+    ['biz', 'Your business', 'Business', 482560, 300, 39, 176, null],
+    ['vk', 'Vaikom', 'Branch', 192300, 130, 151, 132, 'biz'],
+    ['kt', 'Kottayam', 'Branch', 154820, 300, 151, 132, 'biz'],
+    ['wh', 'Warehouse', 'Warehouse', 135440, 470, 151, 132, 'biz'],
+    ['vk1', 'Vaikom 1', 'Outlet', 102100, 75, 238, 102, 'vk'],
+    ['vk2', 'Vaikom 2', 'Outlet', 90200, 185, 238, 102, 'vk'],
+    ['kt1', 'Kottayam 1', 'Outlet', 154820, 300, 238, 102, 'kt'],
+    ['pl', 'Pala', 'Outlet', 78640, 415, 238, 102, 'wh'],
+    ['et', 'Ettumanoor', 'Outlet', 56800, 525, 238, 102, 'wh'],
+  ].map(([id, name, kind, sales, x, y, w, parent], i) => ({ id, name, kind, sales, x, y, w, parent, lvl: parent == null ? 0 : parent === 'biz' ? 1 : 2, i }));
+  const byId = Object.fromEntries(N.map(n => [n.id, n]));
+  const inr = v => '₹' + Math.round(v).toLocaleString('en-IN');
+  const lines = N.filter(n => n.parent).map(n => { const p = byId[n.parent]; const y1 = p.y + 23, y2 = n.y - 23, ym = (y1 + y2) / 2; return `<path data-id="${n.id}" d="M${p.x} ${y1} V${ym} H${n.x} V${y2}"/>`; }).join('');
+  scr.querySelector('.tree')?.remove(); scr.querySelector('.rec')?.remove();
+  scr.querySelector('.bar b').innerHTML = '<span class="wb-lock"></span><span class="wb-url">RainTech Web Console</span><em class="wb-guest">Guest window</em>';
+  const ui = document.createElement('div'); ui.className = 'wcon';
+  ui.innerHTML = `
+    <div class="wc-load" aria-hidden="true"><span></span>Loading your business…</div>
+    <header class="wc-top"><b>Overview</b><span class="wc-plan">Plan · <em>2 branches</em><em>1 warehouse</em><em>5 outlets</em></span><span class="wc-live">LIVE</span></header>
+    <div class="wc-tree"><svg viewBox="0 0 600 300" aria-hidden="true"><g>${lines}</g></svg>
+      ${N.map(n => `<button type="button" class="wn wn-l${n.lvl}" data-id="${n.id}" style="left:${(n.x - n.w / 2) / 6}%;top:${(n.y - 23) / 3}%;width:${n.w / 6}%"><b>${n.name}</b><span>${inr(n.sales)}</span></button>`).join('')}
+      <p class="wc-hint">Click any branch or outlet</p></div>
+    <div class="wc-card" aria-live="polite"></div>
+    <div class="wc-sign" aria-hidden="true"><div><b>Open your business on any computer</b>
+      <p class="ws-r"><span>Nothing to download</span><i></i></p><p class="ws-r"><span>Nothing to install</span><i></i></p>
+      <p class="ws-pin"><span>Owner PIN</span><em><i></i><i></i><i></i><i></i></em></p><p class="ws-ok">Signed in</p></div></div>
+    <div class="wc-sync" aria-hidden="true"><p class="wc-sale">New sale · Vaikom 2 · ₹1,268</p>
+      <div>${['Web console', 'Desktop app', 'Mobile app'].map(d => `<span><small>${d}</small><b>${inr(482560)}</b></span>`).join('')}</div></div>`;
+  scr.append(ui);
+  const nodes = [...ui.querySelectorAll('.wn')], paths = [...ui.querySelectorAll('.wc-tree path')], card = ui.querySelector('.wc-card');
+  let sale = 0, picked = null, userPicked = false;
+  const salesOf = n => n.sales + (['vk2', 'vk', 'biz'].includes(n.id) ? sale : 0);
+  const path = id => { const out = []; for (let n = byId[id]; n; n = byId[n.parent]) out.push(n.id); return out; };
+  function pick(id, byUser) {
+    if (byUser) userPicked = true;
+    picked = id; const n = byId[id], on = path(id);
+    nodes.forEach(b => { b.classList.toggle('sel', b.dataset.id === id); b.classList.toggle('lit', on.includes(b.dataset.id)); b.setAttribute('aria-pressed', String(b.dataset.id === id)); });
+    paths.forEach(p => p.classList.toggle('lit', on.includes(p.dataset.id)));
+    const kids = N.filter(k => k.parent === id).length, s = salesOf(n);
+    card.innerHTML = `<small>${n.kind}</small><b>${n.name}</b><p><span>Sales today</span><em>${inr(s)}</em></p><p><span>Bills</span><em>${Math.round(s / 375).toLocaleString('en-IN')}</em></p>${kids ? `<p><span>${n.id === 'biz' ? 'Branches and warehouse' : 'Outlets'}</span><em>${kids}</em></p>` : '<p><span>Counters online</span><em>2 of 2</em></p>'}`;
+    card.classList.add('on');
+  }
+  nodes.forEach(b => b.addEventListener('click', () => pick(b.dataset.id, true)));
+  const amounts = () => { nodes.forEach(b => { b.querySelector('span').textContent = inr(salesOf(byId[b.dataset.id])); }); ui.querySelectorAll('.wc-sync b').forEach(b => { b.textContent = inr(482560 + sale); }); if (picked) pick(picked); };
+  const n = bl.lis.length;
+  let lastSale = -1;
+  return {
+    steps: n, onPick: bl.onPick,
+    set(g) {
+      const f = Math.min(n - .001, g * n), i = g <= 0 ? -1 : Math.floor(f), t = clamp01(f - Math.max(0, i));
+      bl.show(i);
+      ui.classList.toggle('loaded', i >= 0);
+      // step 1: the tree grows level by level, then a branch opens on its own (unless the visitor already clicked one)
+      const grow = i < 0 ? 0 : i > 0 ? 1 : clamp01(t / .6);
+      nodes.forEach(b => b.classList.toggle('in', grow > [.05, .3, .55][byId[b.dataset.id].lvl]));
+      paths.forEach(p => p.classList.toggle('in', grow > [0, .2, .45][byId[p.dataset.id].lvl]));
+      ui.querySelector('.wc-top').classList.toggle('in', grow > .1);
+      if (i === 0 && t > .45 && !userPicked && picked !== 'vk') pick('vk');
+      // step 2: a borrowed laptop, nothing to install, just sign in
+      const sign = ui.querySelector('.wc-sign');
+      sign.classList.toggle('on', i === 1 && t < .85);
+      app.querySelector('.wb-guest').classList.toggle('on', i === 1);
+      if (i === 1) {
+        sign.querySelectorAll('.ws-r').forEach((r, j) => r.classList.toggle('ok', t > .12 + j * .15));
+        sign.querySelectorAll('.ws-pin i').forEach((d, j) => d.classList.toggle('on', t > .45 + j * .06));
+        sign.querySelector('.ws-ok').classList.toggle('in', t > .72);
+      }
+      // step 3: one sale at Vaikom 2 lands on the web, desktop and mobile apps together
+      const sync = ui.querySelector('.wc-sync');
+      sync.classList.toggle('on', i === 2);
+      const s = i === 2 && t > .35 ? 1268 : 0;
+      sync.classList.toggle('hit', s > 0);
+      ui.querySelector('[data-id="vk2"]').classList.toggle('ping', i === 2 && t > .35 && t < .7);
+      if (s !== lastSale) { lastSale = s; sale = s; amounts(); }
+    },
+  };
+}
+
+/* Outlet panel: the screen stays put and the till acts out each bullet on top of the real screenshot
+   (1920x1032, public/screens/outlet-home.webp): a search, a UPI QR that turns to paid, the line going
+   down and bills queueing, a Z report printing, a PIN sign-in. Each scroll step plays one. */
+function tillGuide(app) {
+  const scr = app.querySelector('.scr.shot'), img = scr?.querySelector('img');
+  if (!img || !app.querySelector('.app-copy li')) return null;
+  const W = 1920, Hh = 1032;
+  const bl = stepBullets(app);
+  const inner = document.createElement('div'); inner.className = 'shot-in till-fx';
+  img.replaceWith(inner); inner.append(img);
+  const qr = (() => { const r = mulberry32(11); let s = '<svg viewBox="0 0 25 25" shape-rendering="crispEdges" aria-hidden="true">';
+    for (let i = 0; i < 25; i++) for (let j = 0; j < 25; j++) { const f = (i < 8 && j < 8) || (i > 16 && j < 8) || (i < 8 && j > 16); if (!f && r() < .5) s += `<rect x="${i}" y="${j}" width="1" height="1" fill="#0b0d2a"/>`; }
+    for (const [x, y] of [[0, 0], [18, 0], [0, 18]]) s += `<rect x="${x}" y="${y}" width="7" height="7" fill="#0b0d2a"/><rect x="${x + 1}" y="${y + 1}" width="5" height="5" fill="#fff"/><rect x="${x + 2}" y="${y + 2}" width="3" height="3" fill="#0b0d2a"/>`;
+    return s + '</svg>'; })();
+  const fx = document.createElement('div'); fx.className = 'tfx'; fx.setAttribute('aria-hidden', 'true');
+  fx.innerHTML = `
+    <i class="hl tq-ring" data-step="0"></i>
+    <div class="tq" data-step="0"><div class="tq-in"><span class="tq-typed">basmati</span><b class="tq-caret"></b></div>
+      <p><span>Basmati Rice 5 kg</span><em>₹612</em></p><p><span>Basmati Rice 1 kg</span><em>₹128</em></p><p><span>Basmati Gold 10 kg</span><em>₹1,190</em></p>
+      <small>From this till's own copy of the shelf</small></div>
+    <div class="tqr" data-step="1"><div class="tqr-pay"><small>Scan to pay with UPI</small><div class="tqr-code">${qr}</div><b>₹1,268</b></div>
+      <div class="tqr-ok"><span class="tqr-tick"></span><b>₹1,268 received</b><small>Confirmed by itself, no tapping</small></div></div>
+    <div class="toffc" data-step="2"><b class="toffc-h">No internet. Still billing.</b><p><span>Bill 1043</span><em>₹420</em></p><p><span>Bill 1044</span><em>₹1,268</em></p><p><span>Bill 1045</span><em>₹96</em></p><small>Saved on this till, sent when the line is back</small></div>
+    <div class="toff" data-step="2"><span class="toff-dot"></span><span class="toff-t">Offline · <b>0</b> bills waiting</span></div>
+    <div class="trc" data-step="3"><div class="trc-in"><b>Z REPORT</b><small>Counter 1 · shift closed</small><hr>
+      <p><span>Bills</span><span>142</span></p><p><span>Cash</span><span>₹48,210</span></p><p><span>UPI</span><span>₹63,940</span></p><p><span>Credit notes</span><span>2</span></p><hr>
+      <p><span>Drawer counted</span><span>✓</span></p></div></div>
+    <div class="tpin" data-step="4"><div class="tpin-card"><span class="tpin-av">C1</span><b>Counter 1</b>
+      <small class="tpin-key">Key activated · approved by the owner</small><div class="tpin-dots"><i></i><i></i><i></i><i></i></div><small class="tpin-ok">Signed in</small></div></div>`;
+  inner.append(fx);
+  box(fx.querySelector('.tq-ring'), [1238, 53, 1468, 98], W, Hh);
+  const parts = [...fx.querySelectorAll('[data-step]')];
+  const typed = fx.querySelector('.tq-typed'), qrBox = fx.querySelector('.tqr'), off = fx.querySelector('.toff'), offN = off.querySelector('b'), offT = off.querySelector('.toff-t');
+  const offC = fx.querySelector('.toffc'), offRows = [...offC.querySelectorAll('p')], offH = offC.querySelector('.toffc-h');
+  const rc = fx.querySelector('.trc-in'), pin = fx.querySelector('.tpin'), dots = [...pin.querySelectorAll('.tpin-dots i')];
+  const n = bl.lis.length;
+  return {
+    steps: n, onPick: bl.onPick,
+    set(g) {
+      const f = Math.min(n - .001, g * n), i = g <= 0 ? -1 : Math.floor(f), t = f - Math.max(0, i);
+      if (bl.show(i)) parts.forEach(p => p.classList.toggle('on', +p.dataset.step === i));
+      inner.classList.toggle('is-off', i === 2 && t < .78);
+      if (i === 0) typed.style.setProperty('--n', Math.round(clamp01(t / .5) * 7));
+      if (i === 1) qrBox.classList.toggle('paid', t > .5);
+      if (i === 2) {
+        const back = t >= .78, k = back ? 3 : Math.min(3, Math.floor(t / .2));
+        offN.textContent = k; off.classList.toggle('back', back); offC.classList.toggle('back', back);
+        offRows.forEach((r, j) => r.classList.toggle('in', j < k));
+        offH.textContent = back ? 'Back online. All 3 bills sent.' : 'No internet. Still billing.';
+        offT.innerHTML = back ? 'Back online · <b>3</b> bills synced' : `Offline · <b>${k}</b> bill${k === 1 ? '' : 's'} waiting`;
+      }
+      if (i === 3) rc.style.setProperty('--r', clamp01(t / .7));
+      if (i === 4) { const k = Math.floor(clamp01(t / .7) * 4.999); dots.forEach((d, j) => d.classList.toggle('on', j < k)); pin.classList.toggle('in', t > .78); }
+    },
+  };
+}
+
+/* scroll-blended section colours: a .sbg layer behind the section paints from --b1 --b2 --g1 --g2.
+   As p goes 0 to 1 the palette steps through the stops, holding each one and blending between them. */
+function colourBlend(sec, stops) {
+  const bg = document.createElement('div'); bg.className = 'sbg'; bg.setAttribute('aria-hidden', 'true'); sec.prepend(bg);
+  let last = '';
+  const set = p => {
+    const n = stops.length - 1, s = clamp01(p) * n, i = Math.min(n - 1, Math.floor(s));
+    let u = clamp01((s - i - .25) / .5); u = u * u * (3 - 2 * u);
+    const key = i + ':' + u.toFixed(3); if (key === last) return; last = key;
+    const c = gsap.utils.interpolate(stops[i], stops[i + 1], u);
+    for (const k in c) sec.style.setProperty('--' + k, c[k]);
+  };
+  set(0);
+  return set;
+}
 
 /* ------------------------------------------------------------------ */
 /* Payments: a coin travels the UPI flow, safety nets slide in         */
@@ -2634,6 +2967,73 @@ document.querySelectorAll('.app').forEach(a => {
 {
   const nodes = [...document.querySelectorAll('.pnode')], coinEl = document.querySelector('.pcoin'), ptrack = document.querySelector('.ptrack'), pcap = document.querySelector('.pcap');
   const pay = { p: 0 };
+  /* the till and the customer's phone act out each step the coin reaches (scroll), and each safety net
+     has a "Try it" button that plays its failure case on the same devices. Sample data: ₹1,268, Bill #1046. */
+  const ps = document.querySelector('.ps'), sr = document.querySelector('.ps-sr');
+  const tillD = ps.querySelector('.pt-demo'), phoneD = ps.querySelector('.pp-demo'), toastD = ps.querySelector('.t-demo');
+  const qrSvg = (() => { const q = qrcode(0, 'L'); q.addData('RainTech demo - sample QR'); q.make(); const n = q.getModuleCount(); let d = ''; for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (q.isDark(r, c)) d += `M${c} ${r}h1v1h-1z`; return `<svg viewBox="0 0 ${n} ${n}" shape-rendering="crispEdges"><path d="${d}"/></svg>`; })();
+  ps.querySelector('.pt-qrimg').innerHTML = qrSvg;
+  let step = -1, demo = null;
+  const render = i => { step = i; if (demo) return; for (let n = 0; n < 7; n++) ps.classList.toggle('a' + n, n <= i); };
+  const I = {
+    clock: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2h6"/>', tick: '<path d="M5 12.5l4.5 4.5L19 7"/>', x: '<path d="M6 6l12 12M18 6L6 18"/>',
+    warn: '<path d="M12 3l9 16H3z"/><path d="M12 10v4M12 17h.01"/>', bell: '<path d="M6 16V11a6 6 0 0112 0v5l1.5 2h-15zM10 20a2 2 0 004 0"/>',
+    lock: '<rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 018 0v3"/>', off: '<rect x="7" y="2" width="10" height="20" rx="2"/><path d="M3 3l18 18"/>',
+    walk: '<circle cx="13" cy="4" r="2"/><path d="M9 21l3-7 3 3v5M7 12l3-4 4 1 2 3"/>', bill: '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/>', rupee: '<path d="M6 4h12M6 9h12M9 4c4 0 6 2 6 5s-2 5-6 5H6l8 7"/>',
+  };
+  const D = (st, ic, b, s = '', extra = '') => `<div class="dm ${st}"><i class="dm-i">${ic === 'spin' ? '<span class="spin"></span>' : `<svg viewBox="0 0 24 24">${I[ic]}</svg>`}</i><b>${b}</b>${s ? `<small>${s}</small>` : ''}${extra}</div>`;
+  const T = (st, ic, b, s) => `<i class="${st}"><svg viewBox="0 0 24 24">${I[ic]}</svg></i><span><b>${b}</b>${s}</span>`;
+  const DEMOS = [
+    { say: 'The QR expired after 10 minutes, so no payment can go through it.', frames: [
+      { t: 0, till: `<div class="dm"><div class="dm-qr">${qrSvg}</div><b class="dm-timer">10:00</b><small>This QR is valid for 10 minutes</small></div>`, phone: D('info', 'walk', 'Customer walks away', 'without paying'), count: 2.6 },
+      { t: 2.9, till: D('bad', 'x', 'QR closed', 'Start a new one when the customer is ready'), phone: D('bad', 'x', 'This QR has expired', 'No payment can go through it') } ] },
+    { say: 'The payment app closed before confirming. The platform checked with Razorpay on its own and marked the bill paid.', frames: [
+      { t: 0, till: D('wait', 'clock', 'Waiting for payment', 'Bill #1046 · ₹1,268'), phone: D('info', 'rupee', 'Paying ₹1,268…', 'to Your shop', '<i class="dm-bar"></i>') },
+      { t: 1.5, phone: D('dark', 'off', 'App closed', 'before the confirmation came back'), till: D('wait', 'clock', 'No confirmation yet', 'Bill #1046 is still open') },
+      { t: 2.9, till: D('info', 'spin', 'Checking with Razorpay…', 'The platform asks on its own') },
+      { t: 4.4, till: D('ok', 'tick', 'Paid', 'Confirmed by the check · bill closed'), toast: T('ok', 'bill', 'Bill #1046', 'Marked paid, nobody had to chase it') } ] },
+    { say: 'A ₹500 payment arrived without a bill. After 30 minutes it was reported to the owner.', frames: [
+      { t: 0, till: D('idle', 'bill', 'No open bill', 'Counter 2 is free'), phone: D('info', 'rupee', 'Paying ₹500', 'to Your shop · no bill') },
+      { t: 1.4, phone: D('ok', 'tick', '₹500 paid', 'to Your shop'), till: D('wait', 'warn', 'Not attached to a bill', 'Staff can still attach it'), toast: T('wait', 'rupee', 'Your bank', '₹500 received · no bill attached') },
+      { t: 3.0, till: D('wait', 'clock', '30 minutes later…', 'Still not attached'), },
+      { t: 4.2, till: D('warn', 'bell', 'Reported to the owner', 'Nothing slips through'), toast: T('warn', 'bell', "Owner's phone", '₹500 not attached to a bill') } ] },
+    { say: "A payment message signed for another shop was rejected. Bill #1046 stays open until its own payment arrives.", frames: [
+      { t: 0, till: D('wait', 'clock', 'Waiting for payment', 'Bill #1046 · ₹1,268'), phone: D('info', 'rupee', 'Another shop', '₹1,268 paid there, signed with its own secret') },
+      { t: 1.6, till: D('bad', 'x', 'Rejected', "Wrong shop secret · this bill stays open"), toast: T('bad', 'lock', 'Not your payment', 'Only your own signed payments close your bills') },
+      { t: 3.4, till: D('ok', 'lock', 'Your money stays yours', 'Each business has its own secret') } ] },
+  ];
+  const nets = [...document.querySelectorAll('.net')], tries = [...document.querySelectorAll('.net-try')];
+  const swap = (el, html) => { el.innerHTML = html; if (!reduce) gsap.fromTo(el.firstElementChild, { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: .3, ease: 'power2.out' }); };
+  const stopDemo = () => {
+    if (!demo) return;
+    demo.tl.kill(); clearTimeout(demo.end); demo = null;
+    ps.classList.remove('demo'); toastD.classList.remove('on');
+    nets.forEach(n => n.classList.remove('live')); tries.forEach(b => b.setAttribute('aria-pressed', 'false'));
+    render(step);
+  };
+  tries.forEach(btn => btn.addEventListener('click', () => {
+    const k = +btn.dataset.demo, d = DEMOS[k];
+    stopDemo();
+    tillD.innerHTML = phoneD.innerHTML = toastD.innerHTML = ''; toastD.classList.remove('on');
+    ps.classList.add('demo'); nets.forEach((n, j) => n.classList.toggle('live', j === k)); btn.setAttribute('aria-pressed', 'true');
+    sr.textContent = '';
+    const tl = gsap.timeline();
+    d.frames.forEach(f => tl.call(() => {
+      if (f.till) swap(tillD, f.till);
+      if (f.phone) swap(phoneD, f.phone);
+      if (f.toast) { toastD.innerHTML = f.toast; toastD.classList.remove('on'); void toastD.offsetWidth; toastD.classList.add('on'); }
+      if (f.count) { const el = tillD.querySelector('.dm-timer'), o = { v: 600 }; gsap.to(o, { v: 0, duration: reduce ? 0 : f.count, ease: 'none', onUpdate: () => { const s = Math.round(o.v); el.textContent = String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0'); } }); }
+    }, null, reduce ? f.t * .4 : f.t));
+    tl.call(() => { nets[k].classList.add('caught'); sr.textContent = d.say; if (demo) demo.end = setTimeout(stopDemo, 3200); });
+    demo = { tl, end: 0 };
+  }));
+  // the background follows the coin: indigo at the till, blue at the phone, green once paid, teal when the bill closes
+  const payBg = colourBlend(document.querySelector('.pay'), [
+    { b1: '#0d0840', b2: '#2a1c8f', g1: '#4264d6', g2: '#10ccf9' },
+    { b1: '#06143f', b2: '#1a4bb0', g1: '#10ccf9', g2: '#4264d6' },
+    { b1: '#03200f', b2: '#0b5a28', g1: '#1ed62b', g2: '#10ccf9' },
+    { b1: '#03212a', b2: '#0f5a6b', g1: '#10ccf9', g2: '#f4da07' },
+  ]);
   const place = () => {
     const tr = ptrack.getBoundingClientRect();
     const c = nodes.map(n => { const r = n.querySelector('.pi').getBoundingClientRect(); return [r.left + r.width / 2 - tr.left, r.top + r.height / 2 - tr.top]; });
@@ -2642,11 +3042,14 @@ document.querySelectorAll('.app').forEach(a => {
     ptrack.style.setProperty('--p', pay.p);
     let act = 0; nodes.forEach((n, kk) => { const on = kk <= f + .02; if (n.classList.contains('on') !== on) n.classList.toggle('on', on); if (on) act = kk; });
     const b = nodes[act].querySelector('b').textContent; if (pcap.textContent !== b) pcap.textContent = b;
+    if (act !== step) render(act);
+    payBg(pay.p);
   };
-  const ptl = gsap.timeline({ scrollTrigger: { trigger: '.pay', start: 'top top', end: '+=230%', pin: true, scrub: reduce ? false : .6, onRefresh: place } });
+  const ptl = gsap.timeline({ scrollTrigger: { trigger: '.pay', start: 'top top', end: '+=230%', pin: true, scrub: reduce ? false : .6, onRefresh: place, onLeave: stopDemo, onLeaveBack: stopDemo } });
   ptl.from(splitWords(document.querySelector('.pay h2')), { yPercent: 110, stagger: .03, duration: .3, ease: 'power3.out' }, 0)
      .from(['.pay .eyebrow', '.pay .lead'], { y: 20, opacity: 0, duration: .25, stagger: .05 }, .05)
      .from('.pnode', { y: 30, opacity: 0, stagger: .04, duration: .25 }, .1)
+     .from('.ps', { x: 60, opacity: 0, duration: .3, ease: 'power2.out' }, .12)
      .to(pay, { p: 1, duration: 1.4, ease: 'none', onUpdate: place }, .4)
      .from('.lane-t', { opacity: 0, y: 20, duration: .2 }, .7)
      .from('.net', { x: 160, opacity: 0, stagger: .12, duration: .5, ease: 'power2.out' }, .75)
@@ -2656,17 +3059,270 @@ document.querySelectorAll('.app').forEach(a => {
 }
 /* two money flows */
 gsap.from(splitWords(document.querySelector('.streams h2')), { yPercent: 110, stagger: .05, duration: 1, ease: 'expo.out', scrollTrigger: { trigger: '.streams', start: 'top 70%' } });
-gsap.from('.stream.s1', { x: -120, rotate: -4, opacity: 0, ease: 'power2.out', scrollTrigger: { trigger: '.streams-in', start: 'top 90%', end: 'top 45%', scrub: true } });
-gsap.from('.stream.s2', { x: 120, rotate: 4, opacity: 0, ease: 'power2.out', scrollTrigger: { trigger: '.streams-in', start: 'top 90%', end: 'top 45%', scrub: true } });
-gsap.to('.flow-svg .f1', { strokeDashoffset: -480, ease: 'none', scrollTrigger: { trigger: '.streams', start: 'top bottom', end: 'bottom top', scrub: true } });
-gsap.to('.flow-svg .f2', { strokeDashoffset: 480, ease: 'none', scrollTrigger: { trigger: '.streams', start: 'top bottom', end: 'bottom top', scrub: true } });
+/* two money flows. Desktop: the cards are pinned while one "money in your business" card cracks in two,
+   the halves slide out into Flow 1 and Flow 2, a wall rises between them and each card draws its own road
+   with coins that never cross it. Phones and reduced motion: the same pieces, revealed as they scroll in.
+   Flow 1 also has a "Customer pays ₹1,268" button: a coin runs the road into the shop's own account,
+   and RainTech's total stays at ₹0. */
+{
+  const sec = document.querySelector('.streams'), wrap = sec.querySelector('.streams-in');
+  const s1 = sec.querySelector('.s1'), s2 = sec.querySelector('.s2'), wall = sec.querySelector('.wall');
+  const roads = [...sec.querySelectorAll('.road')];
+  const showRoads = on => roads.forEach(r => r.classList.toggle('on', on));
+  // one indigo while the card is whole; once it splits, your side turns teal then green, RainTech's side stays blue
+  const flowBg = colourBlend(sec, [
+    { b1: '#120a45', b2: '#120a45', g1: '#4264d6', g2: '#4264d6' },
+    { b1: '#052a3c', b2: '#1c1580', g1: '#10ccf9', g2: '#4264d6' },
+    { b1: '#03301a', b2: '#1f1890', g1: '#1ed62b', g2: '#6b8cff' },
+  ]);
+  const mm = gsap.matchMedia();
+  mm.add({ big: '(min-width: 821px) and (min-height: 700px) and (prefers-reduced-motion: no-preference)', small: '(max-width: 820px), (max-height: 699px), (prefers-reduced-motion: reduce)' }, ctx => {
+    if (ctx.conditions.big) {
+      sec.classList.add('split-on');
+      const tl = gsap.timeline({ scrollTrigger: { trigger: sec, start: () => 'top+=' + (sec.querySelector('h2').offsetTop - 92) + ' top', end: '+=130%', pin: true, scrub: .6, invalidateOnRefresh: true, onUpdate: st => { showRoads(st.progress > .6); flowBg(st.progress); } } });
+      tl.fromTo([s1, s2], { x: i => i ? 50 : -50, scale: .94, opacity: 0 }, { x: 0, scale: 1, opacity: 1, duration: .28, ease: 'power2.out' }, .38)
+        .fromTo('.one-l', { x: 0, rotate: 0 }, { x: -10, rotate: -1.5, duration: .08, ease: 'power1.out' }, .12)
+        .fromTo('.one-r', { x: 0, rotate: 0 }, { x: 10, rotate: 1.5, duration: .08, ease: 'power1.out' }, .12)
+        .to('.one-l', { x: () => -wrap.clientWidth * .24, rotate: -4, opacity: 0, duration: .2, ease: 'power1.in' }, .18)
+        .to('.one-r', { x: () => wrap.clientWidth * .24, rotate: 4, opacity: 0, duration: .2, ease: 'power1.in' }, .18)
+        .fromTo(wall, { scaleY: 0, opacity: 0 }, { scaleY: 1, opacity: 1, duration: .25, ease: 'power2.out' }, .55)
+        .fromTo('.road-fill', { scaleX: 0 }, { scaleX: 1, duration: .25, stagger: .08, ease: 'none' }, .66)
+        .to({}, { duration: .3 });
+      return () => { sec.classList.remove('split-on'); showRoads(false); };
+    }
+    ScrollTrigger.create({ trigger: sec, start: 'top 60%', end: 'bottom 60%', onUpdate: st => flowBg(st.progress), onRefresh: st => flowBg(st.progress) });
+    gsap.from(s1, { y: 40, opacity: 0, ease: 'power2.out', scrollTrigger: { trigger: s1, start: 'top 90%', end: 'top 60%', scrub: !reduce } });
+    gsap.from(s2, { y: 40, opacity: 0, ease: 'power2.out', scrollTrigger: { trigger: s2, start: 'top 90%', end: 'top 60%', scrub: !reduce } });
+    roads.forEach(r => ScrollTrigger.create({ trigger: r, start: 'top 85%', onEnter: () => r.classList.add('on') }));
+    gsap.set('.road-fill', { scaleX: 1 });
+  });
+
+  // tap to pay
+  const go = sec.querySelector('.pay-go'), r1 = sec.querySelector('.r1'), line = r1.querySelector('.road-line');
+  const nodes = [...r1.querySelectorAll('.rn')], you = sec.querySelector('.lg-you'), rt = sec.querySelector('.lg-rt');
+  let total = 0;
+  const inr = v => '₹' + Math.round(v).toLocaleString('en-IN');
+  go.addEventListener('click', () => {
+    r1.classList.add('on');
+    const coin = document.createElement('b'); coin.className = 'pay-coin'; coin.textContent = '₹'; line.append(coin);
+    const pos = { p: 0 };
+    gsap.to(pos, { p: 1, duration: reduce ? 0 : 1.6, ease: 'power1.inOut',
+      onUpdate: () => { coin.style.left = pos.p * 100 + '%'; nodes.forEach((n, i) => { if (pos.p >= i / (nodes.length - 1) - .02 && !n.classList.contains('hit')) { n.classList.add('hit'); setTimeout(() => n.classList.remove('hit'), 700); } }); },
+      onComplete: () => {
+        coin.remove();
+        const from = total; total += 1268;
+        gsap.to({ v: from }, { v: total, duration: reduce ? 0 : .6, ease: 'power2.out', onUpdate() { you.textContent = inr(this.targets()[0].v); } });
+        you.parentElement.classList.remove('bump'); void you.offsetWidth; you.parentElement.classList.add('bump');
+        rt.classList.remove('still'); void rt.offsetWidth; rt.classList.add('still');
+        sound.cue('paid');
+      } });
+  });
+}
 
 /* ------------------------------------------------------------------ */
 /* Features, industries, footer                                        */
 /* ------------------------------------------------------------------ */
 gsap.from(splitWords(document.querySelector('.feats-head h2')), { yPercent: 110, stagger: .04, duration: 1.1, ease: 'expo.out', scrollTrigger: { trigger: '.feats', start: 'top 65%' } });
 gsap.from('.feats-head .eyebrow', { y: 20, opacity: 0, duration: .8, scrollTrigger: { trigger: '.feats', start: 'top 70%' } });
+// features: indigo, royal blue, teal, then back to brand indigo with a warm glow as you scroll down the grid
+{
+  const featBg = colourBlend(document.querySelector('.feats'), [
+    { b1: '#120a4a', b2: '#1b1475', g1: '#4264d6', g2: '#10ccf9' },
+    { b1: '#0a1452', b2: '#2442a8', g1: '#10ccf9', g2: '#4264d6' },
+    { b1: '#03222a', b2: '#0f5566', g1: '#267d95', g2: '#10ccf9' },
+    { b1: '#0d0840', b2: '#20136f', g1: '#4264d6', g2: '#f4da07' },
+  ]);
+  ScrollTrigger.create({ trigger: '.feats', start: 'top 70%', end: 'bottom 30%', onUpdate: st => featBg(st.progress), onRefresh: st => featBg(st.progress) });
+}
 gsap.to('.feats .ghost', { xPercent: -30, ease: 'none', scrollTrigger: { trigger: '.feats', start: 'top bottom', end: 'bottom top', scrub: true } });
+/* features: a bento grid. Each card plays a short loop of what it does while it is on screen
+   (all figures are sample data), and a role filter brings the cards that matter most to an owner,
+   cashier, store manager or accountant to the front, each with a one-line reason. */
+{
+  const grid = document.querySelector('.fgrid'), original = [...grid.querySelectorAll('.feat')];
+  const inr = v => '₹' + Math.round(v).toLocaleString('en-IN');
+  const svg = (d, cls = '') => `<svg class="${cls}" viewBox="0 0 24 24">${d}</svg>`;
+  const qrSvg = (() => { const q = qrcode(0, 'L'); q.addData('RainTech demo - sample QR'); q.make(); const n = q.getModuleCount(); let d = ''; for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (q.isDark(r, c)) d += `M${c} ${r}h1v1h-1z`; return `<svg viewBox="0 0 ${n} ${n}" shape-rendering="crispEdges"><path d="${d}"/></svg>`; })();
+  const FX = {
+    structure: {
+      html: `<div class="x-tree"><svg viewBox="0 0 100 100" preserveAspectRatio="none"><path pathLength="1" d="M50 16V33H25V50M50 33H75V50M25 50V67H12V84M25 67H38V84M75 50V67H62V84M75 67H88V84"/></svg><b class="t0" style="left:50%;top:16%">Your business</b><b class="t1" style="left:25%;top:50%">Branch</b><b class="t1" style="left:75%;top:50%">Branch</b><b class="t2" style="left:12%;top:84%">Outlet</b><b class="t2" style="left:38%;top:84%">Outlet</b><b class="t2" style="left:62%;top:84%">Outlet</b><b class="t2" style="left:88%;top:84%">Outlet</b></div>`,
+      tl: (tl, $) => tl.fromTo($('path'), { strokeDashoffset: 1 }, { strokeDashoffset: 0, duration: 1.2, ease: 'power1.inOut' }, .2)
+        .from($('.t0'), { scale: 0, duration: .4, ease: 'back.out(2)' }, .1)
+        .from($('.t1'), { scale: 0, stagger: .15, duration: .4, ease: 'back.out(2)' }, .55)
+        .from($('.t2'), { scale: 0, stagger: .12, duration: .35, ease: 'back.out(2)' }, 1.0),
+    },
+    billing: {
+      html: `<div class="x-pos"><div class="x-scan"><i class="x-bc"></i><i class="x-beam"></i><span class="x-sku">8 901234 567890</span></div><div class="x-bill"><ul class="x-lines"><li><span>Basmati rice 5 kg</span><b>₹612</b></li><li><span>Sunflower oil 1 L</span><b>₹128</b></li><li><span>Toor dal 1 kg</span><b>₹168</b></li><li><span>Tea 500 g</span><b>₹240</b></li><li><span>Sugar 1 kg</span><b>₹48</b></li><li><span>Salt 1 kg</span><b>₹28</b></li><li><span>Biscuits</span><b>₹44</b></li></ul><p class="x-tot"><span>Total · 7 items</span><b>₹1,268</b></p><div class="x-split"><i>UPI ₹1,000</i><i>Cash ₹268</i><i class="x-paidc">Paid</i></div></div></div>`,
+      tl: (tl, $) => {
+        const tot = $('.x-tot b')[0], o = { v: 0 }, run = [612, 740, 908, 1148, 1196, 1224, 1268];
+        tl.call(() => { tot.textContent = '₹0'; }, null, .01);
+        $('.x-lines li').forEach((li, i) => {
+          const t = .3 + i * .55;
+          tl.fromTo($('.x-beam'), { y: -24 }, { y: 24, duration: .2, ease: 'sine.inOut', yoyo: true, repeat: 1 }, t)
+            .from(li, { x: 16, opacity: 0, duration: .3 }, t + .45)
+            .fromTo(o, { v: i ? run[i - 1] : 0 }, { v: run[i], duration: .35, onUpdate: () => { tot.textContent = inr(o.v); } }, t + .45);
+        });
+        tl.from($('.x-split i'), { y: 8, opacity: 0, stagger: .2, duration: .3 }, 4.4);
+      },
+    },
+    offline: {
+      html: `<div class="x-off"><span class="x-net">${svg('<path d="M2 8.8a15 15 0 0120 0M5 12.5a10 10 0 0114 0M8.5 16a5 5 0 017 0M12 19.5h.01"/><path class="x-slash" d="M3 3l18 18"/>')}</span><div class="x-q"><i>Bill #1043</i><i>Bill #1044</i><i>Bill #1045</i></div><span class="x-cloud">${svg('<path d="M7 18h10a4 4 0 000-8 6 6 0 00-11.5 1.5A3.5 3.5 0 007 18z"/>')}<em>✓</em></span></div><p class="x-st"><b class="s-off">No internet · still billing</b><b class="s-on">Back online · 3 bills sent</b></p>`,
+      tl: (tl, $) => {
+        const net = $('.x-net')[0], chips = $('.x-q i');
+        tl.call(() => net.classList.add('up'), null, .01)
+          .call(() => net.classList.remove('up'), null, .7)
+          .fromTo($('.s-off'), { opacity: 0 }, { opacity: 1, duration: .3 }, .75)
+          .from(chips, { y: 10, opacity: 0, stagger: .45, duration: .3 }, 1.0)
+          .call(() => net.classList.add('up'), null, 2.9)
+          .to($('.s-off'), { opacity: 0, duration: .25 }, 2.9)
+          .fromTo($('.s-on'), { opacity: 0 }, { opacity: 1, duration: .3 }, 3.1)
+          .to(chips, { x: 60, opacity: 0, stagger: .15, duration: .4, ease: 'power2.in' }, 3.1)
+          .fromTo($('.x-cloud em'), { scale: 0 }, { scale: 1, duration: .3, ease: 'back.out(3)' }, 3.8);
+      },
+    },
+    payments: {
+      html: `<div class="x-pay"><div class="x-qr paid">${qrSvg}<i class="x-sl"></i></div><div class="x-pp"><span>Scan to pay</span><b>₹1,268</b><em class="x-paid">✓ Paid</em></div></div>`,
+      tl: (tl, $) => {
+        const qr = $('.x-qr')[0];
+        tl.call(() => qr.classList.remove('paid'), null, .01)
+          .from(qr, { scale: .8, opacity: 0, duration: .4, ease: 'back.out(2)' }, .05)
+          .from($('.x-pp b'), { opacity: 0, y: 6, duration: .3 }, .35)
+          .fromTo($('.x-sl'), { top: '4%', opacity: 1 }, { top: '94%', duration: .8, ease: 'sine.inOut', yoyo: true, repeat: 1 }, .6)
+          .to($('.x-sl'), { opacity: 0, duration: .2 }, 2.2)
+          .call(() => qr.classList.add('paid'), null, 2.3)
+          .from($('.x-paid'), { scale: 0, duration: .35, ease: 'back.out(3)' }, 2.3);
+      },
+    },
+    inventory: {
+      html: `<div class="x-inv"><p><span>Warehouse</span><i><u style="--w:.56"></u></i><b>560</b></p><p><span>Vaikom</span><i><u style="--w:.42"></u></i><b>420</b></p><p><span>Pala</span><i><u style="--w:.32"></u></i><b>320</b></p><em class="x-mv">Transfer · 240 units to 2 outlets</em></div>`,
+      tl: (tl, $) => {
+        const a = [.8, .3, .2], z = [.56, .42, .32], bs = $('.x-inv b');
+        tl.call(() => bs.forEach((b, i) => { b.textContent = a[i] * 1000; }), null, .01).from($('.x-mv'), { opacity: 0, y: 6, duration: .3 }, .4);
+        $('.x-inv u').forEach((u, i) => {
+          const o = { v: 0 };
+          tl.fromTo(u, { scaleX: a[i] }, { scaleX: z[i], duration: 1.2, ease: 'power2.inOut' }, .9)
+            .fromTo(o, { v: a[i] * 1000 }, { v: z[i] * 1000, duration: 1.2, ease: 'power2.inOut', onUpdate: () => { bs[i].textContent = Math.round(o.v); } }, .9);
+        });
+      },
+    },
+    purchasing: {
+      html: `<div class="x-po"><div class="x-doc"><b>PO-0142</b><span>Supplier · 18 items</span><em class="x-stamp">Billed</em></div><ol><li class="on">Ordered</li><li class="on">Received</li><li class="on">Billed</li></ol></div>`,
+      tl: (tl, $) => {
+        const lis = $('li');
+        tl.call(() => lis.forEach(l => l.classList.remove('on')), null, .01).from($('.x-doc'), { y: -8, opacity: 0, duration: .35 }, .05);
+        lis.forEach((l, i) => tl.call(() => l.classList.add('on'), null, .7 + i * .7));
+        tl.from($('.x-stamp'), { scale: 2.2, opacity: 0, duration: .3, ease: 'power3.in' }, 2.2);
+      },
+    },
+    customers: {
+      html: `<div class="x-cus"><span class="x-av">${svg('<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0116 0"/>')}</span><div class="x-cd"><b>Customer #208</b><span class="x-due">Dues <em>₹0</em></span><i><u></u></i></div><em class="x-clr">✓ Cleared</em></div>`,
+      tl: (tl, $) => {
+        const em = $('.x-due em')[0], o = { v: 2400 };
+        tl.call(() => { em.textContent = inr(2400); }, null, .01)
+          .fromTo(o, { v: 2400 }, { v: 0, duration: 1.3, ease: 'power2.inOut', onUpdate: () => { em.textContent = inr(o.v); } }, .9)
+          .fromTo($('.x-cd u'), { scaleX: 1 }, { scaleX: 0, duration: 1.3, ease: 'power2.inOut' }, .9)
+          .from($('.x-clr'), { scale: 0, duration: .35, ease: 'back.out(3)' }, 2.3);
+      },
+    },
+    tax: {
+      html: `<div class="x-tax"><b class="x-b">Bill ₹1,180</b><div class="x-parts"><i>Taxable<b>₹1,000</b></i><i>CGST<b>₹90</b></i><i>SGST<b>₹90</b></i></div><em class="x-file">✓ Ready for the GST return</em></div>`,
+      tl: (tl, $) => tl.from($('.x-b'), { scale: .6, opacity: 0, duration: .35, ease: 'back.out(2)' }, .05)
+        .from($('.x-parts i'), { y: -22, opacity: 0, scale: .5, stagger: .2, duration: .45, ease: 'back.out(1.6)' }, .7)
+        .from($('.x-file'), { opacity: 0, y: 6, duration: .3 }, 1.9),
+    },
+    staff: {
+      html: `<div class="x-att"><div class="x-grid">${Array.from({ length: 28 }, (_, i) => `<i class="${i === 9 || i === 20 ? 'l' : i % 7 === 6 ? 'o' : ''}"></i>`).join('')}</div><div class="x-slip"><b>Payslip</b><span>Ready for 24 staff</span></div></div>`,
+      tl: (tl, $) => tl.from($('.x-grid i'), { scale: 0, stagger: .03, duration: .2, ease: 'back.out(2)' }, .1)
+        .from($('.x-slip'), { x: 24, opacity: 0, duration: .4 }, 1.1),
+    },
+    messaging: {
+      html: `<div class="x-msg"><p class="m1"><i>SMS</i>Your bill: ₹1,268</p><p class="m2"><i>WhatsApp</i>Weekend offer is live</p><p class="m3"><i>Email</i>Your monthly statement</p><div class="x-wal"><span>Wallet</span><i><u></u></i></div></div>`,
+      tl: (tl, $) => tl.from($('.x-msg p'), { scale: .6, opacity: 0, transformOrigin: '0% 50%', stagger: .55, duration: .35, ease: 'back.out(2)' }, .2)
+        .fromTo($('.x-wal u'), { scaleX: .9 }, { scaleX: .84, duration: .3 }, .4).to($('.x-wal u'), { scaleX: .78, duration: .3 }, .95).to($('.x-wal u'), { scaleX: .72, duration: .3 }, 1.5),
+    },
+    reports: {
+      html: (() => { const h = [20, 30, 25, 38, 33, 46]; return `<svg class="x-rep" viewBox="0 0 120 56" preserveAspectRatio="none">${h.map((v, i) => `<rect x="${6 + i * 19}" y="${54 - v}" width="12" height="${v}" rx="2"/>`).join('')}<path pathLength="1" d="${h.map((v, i) => `${i ? 'L' : 'M'}${12 + i * 19} ${50 - v}`).join(' ')}"/></svg>`; })(),
+      tl: (tl, $) => tl.from($('rect'), { scaleY: 0, transformOrigin: '50% 100%', stagger: .1, duration: .5, ease: 'power2.out' }, .1)
+        .fromTo($('path'), { strokeDashoffset: 1 }, { strokeDashoffset: 0, duration: 1, ease: 'power1.inOut' }, .7),
+    },
+    realtime: {
+      html: `<div class="x-rt"><i class="x-line"></i><i class="x-dot"></i><span class="x-dv"><b>Till 3</b><span>New sale ₹1,268</span></span><span class="x-dv"><b>Owner</b><span class="x-ow">Today ₹4,83,828</span></span><span class="x-dv"><b>Warehouse</b><span>Stock updated</span></span></div><em class="x-nr">No refresh</em>`,
+      tl: (tl, $) => {
+        const dv = $('.x-dv'), ow = $('.x-ow')[0], o = { v: 0 };
+        tl.call(() => { dv.forEach(d => d.classList.remove('hit')); ow.textContent = 'Today ' + inr(482560); }, null, .01)
+          .call(() => dv[0].classList.add('hit'), null, .4)
+          .fromTo($('.x-dot'), { left: '12%', opacity: 1 }, { left: '50%', duration: .7, ease: 'power1.inOut' }, .6)
+          .call(() => dv[1].classList.add('hit'), null, 1.3)
+          .fromTo(o, { v: 482560 }, { v: 483828, duration: .5, onUpdate: () => { ow.textContent = 'Today ' + inr(o.v); } }, 1.3)
+          .to($('.x-dot'), { left: '88%', duration: .7, ease: 'power1.inOut' }, 1.35)
+          .call(() => dv[2].classList.add('hit'), null, 2.05)
+          .to($('.x-dot'), { opacity: 0, duration: .2 }, 2.05);
+      },
+    },
+    security: {
+      html: `<div class="x-sec"><div class="x-req"><span>New device</span><b>Counter 3 wants to sign in</b><em class="x-btn ok">Approved ✓</em></div><div class="x-pin"><span>Staff PIN</span><i></i><i></i><i></i><i></i><em class="x-in">Signed in</em></div></div>`,
+      tl: (tl, $) => {
+        const btn = $('.x-btn')[0];
+        tl.call(() => { btn.classList.remove('ok'); btn.textContent = 'Approve'; }, null, .01)
+          .from($('.x-req'), { y: -10, opacity: 0, duration: .35 }, .05)
+          .to(btn, { scale: .86, duration: .12, yoyo: true, repeat: 1 }, 1.1)
+          .call(() => { btn.classList.add('ok'); btn.textContent = 'Approved ✓'; }, null, 1.35)
+          .from($('.x-pin i'), { scale: 0, stagger: .18, duration: .25, ease: 'back.out(3)' }, 1.7)
+          .from($('.x-in'), { opacity: 0, x: -6, duration: .3 }, 2.6);
+      },
+    },
+    reliability: {
+      html: `<div class="x-rel"><p><span>Backup</span><i><u></u></i><b>100%</b></p><p><span>Test mode</span><small>Practise on sample data</small><i class="x-tg on"></i></p><em class="x-ok">✓ Backup done</em></div>`,
+      tl: (tl, $) => {
+        const pc = $('.x-rel b')[0], tg = $('.x-tg')[0], o = { v: 0 };
+        tl.call(() => tg.classList.remove('on'), null, .01)
+          .fromTo($('.x-rel u'), { scaleX: 0 }, { scaleX: 1, duration: 1.4, ease: 'power1.inOut' }, .2)
+          .fromTo(o, { v: 0 }, { v: 100, duration: 1.4, ease: 'power1.inOut', onUpdate: () => { pc.textContent = Math.round(o.v) + '%'; } }, .2)
+          .from($('.x-ok'), { opacity: 0, y: 6, duration: .3 }, 1.7)
+          .call(() => tg.classList.add('on'), null, 2.3);
+      },
+    },
+    help: {
+      html: `<div class="x-help"><span class="x-mic">${svg('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/>')}</span><span class="x-wave">${'<i></i>'.repeat(9)}</span><p class="x-q1">“Show today's sales”</p><p class="x-a1">₹4,82,560 across 5 outlets</p></div>`,
+      tl: (tl, $) => tl.fromTo($('.x-wave i'), { scaleY: .3 }, { scaleY: () => gsap.utils.random(.5, 1), duration: .14, stagger: { each: .04, repeat: 7, yoyo: true }, ease: 'sine.inOut' }, .1)
+        .from($('.x-q1'), { opacity: 0, y: 6, duration: .3 }, .5)
+        .from($('.x-a1'), { opacity: 0, y: 6, duration: .35 }, 1.9),
+    },
+  };
+  original.forEach(card => {
+    const f = FX[card.dataset.f];
+    const why = document.createElement('p'); why.className = 'why'; card.append(why);
+    if (!f) return;
+    const fx = document.createElement('div'); fx.className = 'fx'; fx.setAttribute('aria-hidden', 'true'); fx.innerHTML = f.html; card.prepend(fx);
+    if (reduce) return;
+    const tl = gsap.timeline({ paused: true, repeat: -1, repeatDelay: .2 });
+    tl.fromTo(fx.children, { opacity: 0 }, { opacity: 1, duration: .3 }, 0);
+    f.tl(tl, gsap.utils.selector(fx));
+    tl.to(fx.children, { opacity: 0, duration: .3 }, tl.duration() + 3);
+    ScrollTrigger.create({ trigger: card, start: 'top bottom', end: 'bottom top', onToggle: s => (s.isActive ? tl.play() : tl.pause()) });
+  });
+
+  // who are you? the cards for that role come to the front
+  const ROLES = {
+    owner: { name: 'an owner', why: { structure: 'Set up every branch, outlet and counter', realtime: 'Live updates from every till, no refresh', payments: 'Customer UPI lands in your own account', security: 'Approve every new device', staff: 'Roles, attendance and payroll', reports: 'Sales, stock and money in saved views' } },
+    cashier: { name: 'a cashier', why: { billing: 'Scan, search, hold and split bills', offline: 'Keep billing when the internet drops', payments: 'UPI payments confirm by themselves', customers: 'Collect dues and give store credit', security: 'Sign in with your own PIN', help: 'Ask the voice assistant when stuck' } },
+    manager: { name: 'a store manager', why: { inventory: 'Transfers, requests, deliveries and counts', purchasing: 'Purchase orders, goods receipts and returns', staff: 'Shifts, attendance and leave', offline: 'Check the exceptions list after an outage', reports: 'Stock and sales reports', messaging: 'Message customers by SMS, WhatsApp or email' } },
+    accountant: { name: 'an accountant', why: { tax: 'GST filing centre, TDS and journal vouchers', payments: 'Reconciliation and unattached-payment alerts', purchasing: 'Purchase bills, debit and credit notes', customers: 'Customer ledgers and dues', reports: 'Tax and money reports, with exports', reliability: 'Test mode to practise without touching real data' } },
+  };
+  const tabs = [...document.querySelectorAll('.roles button')], note = document.querySelector('.roles-note');
+  tabs.forEach(b => b.addEventListener('click', () => {
+    const R = ROLES[b.dataset.role];
+    tabs.forEach(t => t.setAttribute('aria-pressed', String(t === b)));
+    const state = Flip.getState(original);
+    const lit = R ? Object.keys(R.why).map(k => grid.querySelector(`.feat[data-f="${k}"]`)) : [];
+    grid.classList.toggle('filtered', !!R);
+    original.forEach(c => { const on = lit.includes(c); c.classList.toggle('for', on); c.querySelector('.why').textContent = on ? R.why[c.dataset.f] : ''; });
+    (R ? [...lit, ...original.filter(c => !lit.includes(c))] : original).forEach(c => grid.append(c));
+    note.textContent = R ? `${lit.length} features matter most to ${R.name}. They've moved to the front.` : '';
+    if (reduce) ScrollTrigger.refresh();
+    else Flip.from(state, { duration: .7, ease: 'power3.inOut', stagger: .015, onComplete: () => ScrollTrigger.refresh() });
+  }));
+}
 if (!reduce) {
   gsap.set('.feat', { opacity: 0, y: 70, rotateX: -22 });
   ScrollTrigger.batch('.feat', { start: 'top 90%', once: true, onEnter: els => gsap.to(els, { opacity: 1, y: 0, rotateX: 0, stagger: .09, duration: 1, ease: 'power3.out', overwrite: true }) });
